@@ -51,6 +51,17 @@ function currentHash(): string {
   return window.location.hash;
 }
 
+/**
+ * Follows the record that the page's address names after its screen.
+ *
+ * @returns The record's identifier, such as the sequence of `#/seguir/<sequence>`, or undefined
+ *     when the address names none.
+ */
+export function useAddressedRecord(): string | undefined {
+  const hash = useSyncExternalStore(subscribe, currentHash);
+  return screenIdOfHash(hash) === undefined ? undefined : hash.slice(PREFIX.length).split('/')[1];
+}
+
 function subscribe(onChange: () => void): () => void {
   window.addEventListener('hashchange', onChange);
   return () => {

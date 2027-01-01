@@ -191,6 +191,8 @@ export interface TrackEditingInput {
   readonly onTracks: (tracks: readonly TrackView[]) => void;
   /** Set while PACHA prepares the sequence, when she changes no box (UC-02 E7.2, D-460). */
   readonly held: boolean;
+  /** Why no box changes while `held` is set, where that is not the preparation. */
+  readonly heldWhy?: string | undefined;
   readonly marks: HistoryPort;
   /** Takes an animal out of her answer, as the panel does; gives why the core refused. */
   readonly onRemoveAnimal: (track: string) => Promise<string | undefined>;
@@ -264,6 +266,7 @@ export type TrackEditing = ReturnType<typeof useTrackEditing>;
  */
 export function useTrackEditing(input: TrackEditingInput) {
   const { annotator, sequence, onTracks, held, marks, onRemoveAnimal, onRestoreAnimal } = input;
+  const heldText = input.heldWhy ?? TRACK_TEXTS.stillPreparing;
   const api = useLocalApi();
   const id = sequence?.sequence;
   const tracks = sequence?.tracks ?? EMPTY_TRACKS;
@@ -561,7 +564,7 @@ export function useTrackEditing(input: TrackEditingInput) {
     } = {},
   ): Promise<void> => {
     if (held) {
-      return refuse(TRACK_TEXTS.stillPreparing);
+      return refuse(heldText);
     }
     const work = async (session: Session): Promise<void> => {
       const before = session.live;
@@ -909,7 +912,7 @@ export function useTrackEditing(input: TrackEditingInput) {
     after: Partial<State> = {},
   ): Promise<string | undefined> => {
     if (held) {
-      return TRACK_TEXTS.stillPreparing;
+      return heldText;
     }
     const text = TRACK_TEXTS.did.removedAnimal(nameOf(track));
     let problem: string | undefined;
@@ -945,8 +948,12 @@ export function useTrackEditing(input: TrackEditingInput) {
     if (entry === undefined) {
       return Promise.resolve();
     }
-    // Every act on a box is refused while PACHA prepares. A behaviour and a choice in the panel are
-    // recorded then, and their undo changes no box, so no hold stands here (UC-02 E7.2, D-460).
+    // Where she only looks at a sequence, such as at an earlier answer, its history stays but
+    // nothing reverses (UC-02 V10 step 3). A preparation holds no undo: a behaviour and a choice
+    // in the panel are recorded then, and their undo changes no box (UC-02 E7.2, D-460).
+    if (input.heldWhy !== undefined) {
+      return refuse(heldText);
+    }
     return exclusive(async (session) => {
       // An animal that the act drew or removed leaves or returns as a whole. An undo may have
       // started it again under a new identifier since the act was recorded.
@@ -1164,6 +1171,9 @@ export function useTrackEditing(input: TrackEditingInput) {
     busy,
     acts: state.acts,
     held,
+    heldText,
+    // Held for the whole look at an earlier answer, not only for a moment of a preparation.
+    readOnly: input.heldWhy !== undefined,
     // The moves of one drag are one act, whose undo returns to where the drag began. A drag
     // also keeps the stretch that she marked, which any other act ends.
     record: (change: MarksChange, notice: Notice, gesture?: symbol): void => {

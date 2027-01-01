@@ -32,6 +32,12 @@ const CANVAS_OPERATIONS: ReadonlySet<OperationPath> = new Set<OperationPath>([
   '/annotation/end_batch',
   '/media/get_medium',
   '/annotation/get_assignment_notice',
+  // The view of an earlier answer reads these once the canvas is open (UC-02 V10).
+  '/annotation/list_sequences_answered_in_assignment',
+  '/annotation/get_current_answer',
+  '/annotation/list_tracks',
+  '/annotation/list_field_needs',
+  '/media/list_sequence_media',
 ]);
 
 // «Lote tomado» also reads these two of the canvas's operations, for its large photo, so neither

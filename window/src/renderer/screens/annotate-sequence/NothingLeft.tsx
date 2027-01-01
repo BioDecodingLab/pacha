@@ -3,10 +3,12 @@
  * batch, and after it «Lote terminado» (UC-02 V12).
  *
  * The question comes only now, so a sequence that she set aside has come back first (V11).
- * «Revisar mis respuestas» closes the question and leaves the canvas with the button that asks it
- * again; task W5-BACK links that button to her answers. While a new question reads her counts, the
- * button stays on the canvas, busy, and holds the focus that the question gave up (WCAG 2.2
- * criterion 2.4.3, D-1106).
+ * «Revisar mis respuestas» opens the view of her earlier answers (UC-02 V10), which replaces this
+ * state, and the question comes again once she goes back. Escape closes the question, as does
+ * the button where no answer of hers can be reviewed, and leaves the canvas with the button that
+ * asks it again.
+ * While a new question reads her counts, the button stays on the canvas, busy, and holds the
+ * focus that the question gave up (WCAG 2.2 criterion 2.4.3, D-1106).
  */
 
 import { type ReactNode, useCallback, useRef, useState } from 'react';
@@ -40,6 +42,11 @@ export interface NothingLeftProps {
   readonly onHome?: (() => void) | undefined;
   /** Called once she ended her batch, so its completion brings no notice (UC-02 V19). */
   readonly onFinished?: (() => void) | undefined;
+  /**
+   * Opens the view of her earlier answers, given only when she answered a sequence through this
+   * assignment.
+   */
+  readonly onReview?: (() => void) | undefined;
 }
 
 /**
@@ -54,6 +61,7 @@ export function NothingLeft({
   onTakeAnother,
   onHome,
   onFinished,
+  onReview,
 }: NothingLeftProps): ReactNode {
   const [phase, setPhase] = useState<Phase>({ kind: 'asking' });
   const [attempt, setAttempt] = useState(0);
@@ -105,6 +113,13 @@ export function NothingLeft({
           assignment={assignment}
           read={read}
           onReview={() => {
+            if (onReview !== undefined) {
+              onReview();
+              return;
+            }
+            setPhase({ kind: 'reviewing' });
+          }}
+          onDismiss={() => {
             setPhase({ kind: 'reviewing' });
           }}
           onRetry={() => {

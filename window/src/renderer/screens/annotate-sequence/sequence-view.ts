@@ -130,10 +130,12 @@ export function headerLine(sequence: CanvasSequence, index: number): string {
     return sequence.deployment.station_code;
   }
   const { number, count } = positionOfKind(sequence.media, index);
+  // A medium without a time of its camera and an earlier sequence without a station leave those
+  // parts out (UC-02 V10, D-1114).
   const parts = [
     TEXTS.mediumOf(shown.kind, number, count),
-    ...(shown.taken_at === null ? [] : [takenAtLabel(shown.taken_at)]),
-    sequence.deployment.station_code,
+    ...(shown.taken_at === null || shown.taken_at === '' ? [] : [takenAtLabel(shown.taken_at)]),
+    ...(sequence.deployment.station_code === '' ? [] : [sequence.deployment.station_code]),
   ];
   const band = heightBandLabel(sequence.deployment);
   if (band !== undefined) {

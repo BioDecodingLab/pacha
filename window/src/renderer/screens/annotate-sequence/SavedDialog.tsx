@@ -38,6 +38,11 @@ export interface SavedDialogProps {
   readonly tracks: readonly TrackView[];
   /** Shows the next sequence. */
   readonly onNext: () => void;
+  /**
+   * The words of the button that moves on, where an earlier answer was saved again and what comes
+   * next is what its fields still need (UC-02 V10 step 4).
+   */
+  readonly nextLabel?: string | undefined;
   /** Whether the blank overrode proposals of a program (UC-02 V6). */
   readonly overrodeProposals?: boolean | undefined;
 }
@@ -62,6 +67,7 @@ export function SavedDialog({
   tracks,
   overrodeProposals = false,
   onNext,
+  nextLabel = SAVE_TEXTS.next,
 }: SavedDialogProps): ReactNode {
   const doubted = saved.answer?.track_answers.some((track) =>
     track.field_answers.some((one) => one.kind === 'unknown'),
@@ -125,7 +131,7 @@ export function SavedDialog({
                 icon={<Glyph name="arrow-right" />}
                 onClick={onNext}
               >
-                {SAVE_TEXTS.next}
+                {nextLabel}
               </Button>
             </ActionBar>
             <Dialog.Close className="dialog__close" aria-label={SAVE_TEXTS.close}>

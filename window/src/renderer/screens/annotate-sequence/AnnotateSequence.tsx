@@ -14,6 +14,10 @@
  * (UC-02 V16 and V17). When get_next_sequence gives none, nothing is left to answer, so the
  * canvas asks whether she ends the batch (UC-02 V12).
  *
+ * «Mis respuestas», «Revisar mis respuestas» and an address that names a sequence open the view
+ * of an earlier answer, in which the canvas draws a sequence that she answered through this
+ * assignment and she may answer it again (UC-02 V10, UC-51 V3; Figma frame 182:17340).
+ *
  * The screen also shows what reaches her from outside her answer: the notices of a changed
  * assignment, the time offline, the media that have not arrived and a medium that does not open
  * (UC-02 V19, E1, E3, E4, E9, E10, E11, E13 and E15).
@@ -32,7 +36,7 @@ import { type ScreenBar, useScreenBar } from '../../shell/screen-bar.tsx';
 import { countLabel } from '../import-card/format.ts';
 import { SyncGlyph } from '../synchronisation/glyphs.tsx';
 import { type Loaded, useLoaded } from '../surveys/loading.ts';
-import { choiceName, EMPTY_DRAFT } from './answer-draft.ts';
+import { choiceName, draftOfSavedAnswers, EMPTY_DRAFT } from './answer-draft.ts';
 import { BatchPaws } from './BatchPaws.tsx';
 import { NOTICE_TEXTS, OFFLINE_TEXTS, REPAIR_TEXTS } from './changes-texts.ts';
 import { NoticeDialog, noticeWords } from './NoticeDialog.tsx';
@@ -43,7 +47,7 @@ import { type OtherBatch, useOtherBatch } from './use-other-batch.ts';
 import { lacksRoom, roomText, WaitingReminder, waitingText } from './Waits.tsx';
 import { SequenceCanvas } from './Canvas.tsx';
 import { AnswerArea, type AnswerHandle, type MarkedSequence } from './AnswerArea.tsx';
-import { rangedFieldsOf } from './behaviour-spans.ts';
+import { rangedFieldsOf, spansOfSaved } from './behaviour-spans.ts';
 import type { CanvasEditing } from './Canvas.tsx';
 import { TracksPanel } from './TracksPanel.tsx';
 import { TRACK_TEXTS } from './track-texts.ts';
@@ -56,7 +60,13 @@ import { RecomputeDialog } from './RecomputeDialog.tsx';
 import { withRecomputed } from './recompute.ts';
 import { type LabelledBox, labelledBoxes } from './proposals.ts';
 import type { SequenceActions } from './SequenceFooter.tsx';
-import { ACCEPT_ROW, EDIT_ROWS, type ShortcutRow, SHORTCUT_ROWS } from './shortcuts.ts';
+import {
+  ACCEPT_ROW,
+  EDIT_ROWS,
+  LOOKING_ROWS,
+  type ShortcutRow,
+  SHORTCUT_ROWS,
+} from './shortcuts.ts';
 import { ShortcutsDialog } from './ShortcutsDialog.tsx';
 import {
   asksForFile,
@@ -74,6 +84,15 @@ import { useShownSequence } from './use-shown-sequence.ts';
 import { RecoveredNotice } from './RecoveredNotice.tsx';
 import { workOfSequence } from './kept-work.ts';
 import { RECOMPUTE_KEY, type RecomputeTool } from './ViewTools.tsx';
+import { AGAIN_KEY } from './CurrentAnswer.tsx';
+import { RevisionPanel } from './RevisionPanel.tsx';
+import { REVISE_TEXTS } from './revise-texts.ts';
+import {
+  type EarlierRead,
+  type NothingToRevise,
+  type RevisionStage,
+  useRevision,
+} from './use-revision.ts';
 
 import './annotate-sequence.css';
 
@@ -126,7 +145,15 @@ export interface AnnotateSequenceProps extends Omit<
    * own act and not about another computer.
    */
   readonly handingBack?: boolean | undefined;
+  /**
+   * The sequence that an address named, which opens the view of her earlier answers on it
+   * (UC-51 V3).
+   */
+  readonly addressed?: string | undefined;
 }
+
+// The parts of her marks that name the boxes and the stretches of behaviour.
+type MarkedBoxes = Pick<MarkedSequence, 'sequence' | 'fields' | 'draft' | 'spans'>;
 
 // One array for every render without a sequence, so the recompute sees no change of tracks.
 const NO_TRACKS: SequenceToAnswer['tracks'] = [];
@@ -145,6 +172,25 @@ function openWork(
   return { kind: 'sequence', sequence, number };
 }
 
+// What the canvas draws of the view of an earlier answer. A view with no sequence of hers has
+// nothing to draw, and says so in its own state.
+function canvasRead(read: EarlierRead): Loaded<SequenceToAnswer | null> {
+  if (read.kind !== 'ready') {
+    return read;
+  }
+  return { kind: 'ready', value: typeof read.value === 'string' ? null : read.value.view };
+}
+
+// Why the boxes of an earlier sequence take no change. A sequence in repair and the panel of the
+// needs have no button «Responder de nuevo», so their notices do not ask her to press it (UC-02
+// V10 and E1).
+function whyHeld(stage: RevisionStage | undefined, inRepair: boolean): string | undefined {
+  if (stage === 'viewing') {
+    return inRepair ? REVISE_TEXTS.inRepair : REVISE_TEXTS.readOnly;
+  }
+  return stage === 'saved' ? REVISE_TEXTS.savedReadOnly : undefined;
+}
+
 /**
  * Draws the canvas of the next sequence of her assignment.
  *
@@ -153,10 +199,38 @@ function openWork(
 export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
   const { annotator, assignment } = props;
   const api = useLocalApi();
-  const { sequence, askAgain } = useNextSequence(annotator, assignment);
-  const recovery = useRecoveredWork(annotator, sequence);
-  const sequenceKey = sequence.kind === 'ready' ? (sequence.value?.sequence ?? 'none') : '';
+  const { sequence: next, askAgain } = useNextSequence(annotator, assignment);
+  const recovery = useRecoveredWork(annotator, next);
+  const sequenceKey = next.kind === 'ready' ? (next.value?.sequence ?? 'none') : '';
   const changes = useChanges(annotator, assignment, sequenceKey);
+  const revision = useRevision(
+    annotator,
+    assignment,
+    `${sequenceKey}/${String(changes.version)}`,
+    props.addressed,
+  );
+  const revising = revision.stage !== undefined;
+  // While she looks at an earlier answer, the canvas draws that sequence in place of the next one.
+  const sequence = revising ? canvasRead(revision.earlier) : next;
+  // The sequences that the view sent to repair and that the core does not call damaged yet, since
+  // a repair counts once its record arrives (D-370).
+  const [sentToRepair, setSentToRepair] = useState<ReadonlySet<string>>(() => new Set());
+  const fromCore =
+    revision.earlier.kind === 'ready' && typeof revision.earlier.value !== 'string'
+      ? revision.earlier.value
+      : undefined;
+  // Once the core says that a sequence is in repair, its reads alone decide, so the sequence opens
+  // to her again when the file is restored (UC-02 E1 step 2 and V10).
+  if (fromCore?.inRepair === true && sentToRepair.has(fromCore.view.sequence)) {
+    setSentToRepair(new Set([...sentToRepair].filter((one) => one !== fromCore.view.sequence)));
+  }
+  const earlier = useMemo(
+    () =>
+      fromCore !== undefined && sentToRepair.has(fromCore.view.sequence)
+        ? { ...fromCore, inRepair: true }
+        : fromCore,
+    [fromCore, sentToRepair],
+  );
   const left = useLoaded<number>(
     async () => {
       const result = await api.call('/annotation/count_sequences_left', {
@@ -177,7 +251,8 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
   // lost (UC-02 E4, E9, E13 and V19).
   const closing = changes.closed ?? (notice?.closes === true ? notice : undefined);
   const [repaired, setRepaired] = useState<string>();
-  // The sequences sent to repair, each of which goes once, and the one on its way.
+  // The sequences on their way to repair and those that the canvas of the batch sent, each of which
+  // goes once.
   const repairing = useRef(new Set<string>());
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const {
@@ -191,7 +266,8 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     keepTracks,
   } = useShownSequence(annotator, assignment, sequence.kind === 'ready' ? sequence.value : null);
   // A blind batch shows no program's proposal, so it reads and offers no recompute (UC-02 V17).
-  const asks = base !== null && !base.blind;
+  // An earlier answer shows none either, since no operation gives its proposals.
+  const asks = base !== null && !base.blind && !revising;
   const recompute = useRecompute(
     annotator,
     asks ? base.sequence : undefined,
@@ -207,11 +283,25 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
   // The answer area reads her fields and holds what she marks, and hands both up, so the stage
   // names each box as she answers it.
   const [marked, setMarked] = useState<MarkedSequence>();
+  // Until she answers an earlier sequence again, the stage names each box from her saved answer.
+  const saved = useMemo(
+    (): MarkedBoxes | undefined =>
+      revision.stage !== 'viewing' || earlier === undefined
+        ? undefined
+        : {
+            sequence: earlier.view.sequence,
+            fields: earlier.fields,
+            draft: draftOfSavedAnswers(earlier.view.tracks, earlier.fields),
+            spans: spansOfSaved(earlier.view.tracks),
+          },
+    [revision.stage, earlier],
+  );
+  const named: MarkedBoxes | undefined = revision.stage === 'viewing' ? saved : marked;
   const boxes = useMemo((): readonly LabelledBox[] => {
     if (shown === null) {
       return [];
     }
-    const mine = marked?.sequence === shown.sequence ? marked : undefined;
+    const mine = named?.sequence === shown.sequence ? named : undefined;
     return labelledBoxes(
       shown.tracks,
       mine?.fields ?? [],
@@ -219,15 +309,17 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
       shown.proposals,
       shown.fields,
     );
-  }, [shown, marked]);
-  const guide = useGuide(annotator, assignment, shown);
+  }, [shown, named]);
+  const guide = useGuide(annotator, assignment, revising ? null : shown);
   const answer = useRef<AnswerHandle | null>(null);
   const work = useTrackEditing({
     annotator,
     sequence: shown,
     onTracks: keepTracks,
     // The same condition that holds the save: a stage may still bring tracks (UC-02 E7.2).
-    held: preparing || unread !== undefined,
+    // Her earlier answer changes only once she answers it again (UC-02 V10 step 3).
+    held: preparing || unread !== undefined || (revising && revision.stage !== 'answering'),
+    heldWhy: whyHeld(revision.stage, earlier?.inRepair === true),
     marks: {
       snapshot: (tracks) => answer.current?.snapshot(tracks) ?? {},
       restore: (step) => {
@@ -240,7 +332,7 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     onRemoveAnimal: removeAnimal,
     onRestoreAnimal: restoreAnimal,
   });
-  const mine = marked !== undefined && marked.sequence === shown?.sequence ? marked : undefined;
+  const mine = named !== undefined && named.sequence === shown?.sequence ? named : undefined;
   const ranged = rangedFieldsOf(mine?.fields ?? []);
   const markBehaviour = (value: string): void => {
     const stretch = work.stretch;
@@ -295,9 +387,34 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
   // shows to a person who moves with the keyboard (CODING_RULES section 3, D-1106). The bar
   // draws this element outside the screen, so it brings its own tooltip provider.
   const { outbox } = changes;
+  const { hasAnswers, open: openRevision } = revision;
+  // The view would drop the text of an open comment box, so its entry waits as «Luego» does.
+  const writing = marked?.sequence === shown?.sequence && marked?.writing === true;
+  // The entry shows once she answered a sequence through this assignment (UC-02 V10 step 1).
+  const offersAnswers = hasAnswers && !revising;
   const tools = useMemo(
     () => (
       <Tooltip.Provider delayDuration={300}>
+        {offersAnswers ? (
+          <Tooltip.Root>
+            <Tooltip.Trigger asChild>
+              <Button
+                variant={ButtonVariant.Text}
+                icon={<Glyph name="clock" />}
+                aria-label={REVISE_TEXTS.openLabel}
+                disabled={writing}
+                onClick={openRevision}
+              >
+                <span className="annotate-shortcuts__word">{REVISE_TEXTS.open}</span>
+              </Button>
+            </Tooltip.Trigger>
+            <Tooltip.Portal>
+              <Tooltip.Content className="tooltip" side="bottom" sideOffset={8}>
+                {REVISE_TEXTS.openLabel}
+              </Tooltip.Content>
+            </Tooltip.Portal>
+          </Tooltip.Root>
+        ) : null}
         <Tooltip.Root>
           <Tooltip.Trigger asChild>
             <Button
@@ -320,13 +437,14 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
         </Tooltip.Root>
       </Tooltip.Provider>
     ),
-    [],
+    [offersAnswers, openRevision, writing],
   );
   useBatchBar(
     props.batch,
     left.kind === 'ready' ? left.value : undefined,
     changes.wait?.sequences_waiting ?? 0,
     tools,
+    revising,
   );
   // The band that names a missing field belongs at the foot of the stage, in the canvas, while the
   // check that raises it belongs to the answer area, so the canvas hands its place to the area.
@@ -360,6 +478,12 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     movedOn.current = true;
     askAgain();
   };
+  // Back in the batch, the next sequence is read again, and with nothing left the question to end
+  // the batch comes again (UC-02 V10 step 5).
+  const backToBatch = (): void => {
+    revision.close();
+    showNext();
+  };
   // Her answer so far on the sequence on the canvas, which a repair and a check of her batch keep.
   const unsaved = (): SequenceAnswer | undefined => {
     // Until the fields are read she has marked nothing here, and an answer with no track would
@@ -369,6 +493,9 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     }
     return workOfSequence(shown, marked, marked.timeOnScreen());
   };
+  // A check of her batch and a repair may keep the work that they are given, which an earlier
+  // sequence must not get, since the core would then give it as the next one (UC-02 V10).
+  const keepableWork = (): SequenceAnswer | undefined => (revising ? undefined : unsaved());
   // A medium that did not open twice sends its sequence to repair with her unsaved work, and
   // the next sequence shows; a refused call leaves the sequence on the canvas (UC-02 E1).
   const repair = async (medium: string, held: boolean): Promise<void> => {
@@ -392,10 +519,17 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
         return;
       }
     }
+    // An earlier sequence already in repair is not sent again, which would take the view and her
+    // answer away. The check follows the one above, so a file that only waits for the connection
+    // still says so (UC-02 E3 step 2).
+    if (revising && earlier?.inRepair === true) {
+      repairing.current.delete(shown.sequence);
+      return;
+    }
     // The line above the stage counts photos and clips apart, so the notice does too.
     const alike = shown.media.filter((one) => one.kind === broken.kind);
     // A track that holds no answer and no span is no work of hers to keep.
-    const marks = unsaved()?.track_answers.filter(
+    const marks = keepableWork()?.track_answers.filter(
       (track) => track.field_answers.length > 0 || track.behaviour_spans.length > 0,
     );
     // A keep that arrived after the repair would mark the sequence as left open, and it would
@@ -426,6 +560,16 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
       return;
     }
     setRepaired(REPAIR_TEXTS.sent(broken.kind, alike.indexOf(broken) + 1, alike.length));
+    // Nobody answers a sequence in repair, so an earlier one leaves the view for the next of her
+    // batch (UC-02 E1 step 2, D-301).
+    if (revising) {
+      // The view's own mark now keeps the sequence from going twice, so a photo that fails again
+      // after the file is restored can be sent again.
+      setSentToRepair((before) => new Set(before).add(shown.sequence));
+      repairing.current.delete(shown.sequence);
+      backToBatch();
+      return;
+    }
     showNext();
   };
   const waits = changes.wait;
@@ -462,16 +606,64 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
     annotator,
     assignment,
     freeing === undefined ? undefined : noticeKey(freeing.notice),
-    unsaved,
+    keepableWork,
     freeing?.closes === true,
   );
   const restricted = useOpenSequenceCheck(
     annotator,
     assignment,
     changes.restriction === undefined ? undefined : 'restriction',
-    unsaved,
+    keepableWork,
     // A restriction takes one field away and leaves her assignment open (UC-02 E15).
     false,
+  );
+
+  const answerArea = (
+    <AnswerArea
+      annotator={annotator}
+      assignment={assignment}
+      sequence={closing === undefined && stalled === undefined ? shown : null}
+      fieldsVersion={changes.version}
+      onRestricted={changes.restrict}
+      preparation={preparing ? progress : undefined}
+      unread={unread}
+      made={added?.made}
+      recompute={recompute.outcome}
+      refusal={recomputeOpen ? undefined : recompute.refusal}
+      // The bin of the proposals card removes as «Quitar el animal» does, so undo brings
+      // the animal back (UC-02 V14.3, D-437).
+      onRemoveAnimal={work.takeOut}
+      onAct={work.recordPanel}
+      acting={work.busy}
+      onMarked={setMarked}
+      picked={work.selected}
+      onPick={work.select}
+      tracksTab={shown === null ? undefined : <TracksPanel editing={work} />}
+      handle={answer}
+      opened={sequence.kind === 'ready' ? (sequence.value ?? undefined) : undefined}
+      boxActs={work.acts}
+      scope={scope}
+      noticeSlot={noticeSlot}
+      // After a save or «Luego» the same sequence may return at once, with no line. An earlier
+      // answer saved again shows what its fields still need (UC-02 V10 step 4).
+      onNext={() => {
+        if (revising) {
+          revision.saved();
+          return;
+        }
+        recovery.forget();
+        showNext();
+      }}
+      // A correction is not set aside and hands nothing back.
+      revising={revising}
+      onHandBack={
+        revising || closing !== undefined || props.onHandBack === undefined
+          ? undefined
+          : () => {
+              props.onHandBack?.(openWork(shown?.sequence, props.batch?.size, left));
+            }
+      }
+    />
   );
 
   // The question of the media that do not fit opens once for the canvas (UC-02 E11), and waits
@@ -522,6 +714,16 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
           }
           other={offered}
           awaited={awaited}
+          revising={revising}
+          nothingToRevise={
+            revising &&
+            revision.earlier.kind === 'ready' &&
+            typeof revision.earlier.value === 'string'
+              ? revision.earlier.value
+              : undefined
+          }
+          onBackToBatch={backToBatch}
+          onReview={hasAnswers ? revision.open : undefined}
           onContinue={props.onContinue}
           onBroken={(medium, held) => {
             void repair(medium, held);
@@ -548,6 +750,10 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
           scope={scope}
           onRetry={() => {
             setAwaited(undefined);
+            if (revising) {
+              revision.retry();
+              return;
+            }
             changes.again();
             showNext();
           }}
@@ -558,51 +764,27 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
         {noticeSlot === null ? reminder : createPortal(reminder, noticeSlot)}
       </div>
       <aside className="annotate__panel">
-        <AnswerArea
-          annotator={annotator}
-          assignment={assignment}
-          sequence={closing === undefined && stalled === undefined ? shown : null}
-          fieldsVersion={changes.version}
-          onRestricted={changes.restrict}
-          preparation={preparing ? progress : undefined}
-          unread={unread}
-          made={added?.made}
-          recompute={recompute.outcome}
-          refusal={recomputeOpen ? undefined : recompute.refusal}
-          // The bin of the proposals card removes as «Quitar el animal» does, so undo brings
-          // the animal back (UC-02 V14.3, D-437).
-          onRemoveAnimal={work.takeOut}
-          onAct={work.recordPanel}
-          acting={work.busy}
-          onMarked={setMarked}
-          picked={work.selected}
-          onPick={work.select}
-          tracksTab={shown === null ? undefined : <TracksPanel editing={work} />}
-          handle={answer}
-          opened={sequence.kind === 'ready' ? (sequence.value ?? undefined) : undefined}
-          boxActs={work.acts}
-          scope={scope}
-          noticeSlot={noticeSlot}
-          // After a save or «Luego» the same sequence may return at once, with no line.
-          onNext={() => {
-            recovery.forget();
-            showNext();
-          }}
-          onHandBack={
-            closing !== undefined || props.onHandBack === undefined
-              ? undefined
-              : () => {
-                  props.onHandBack?.(openWork(shown?.sequence, props.batch?.size, left));
-                }
-          }
-        />
+        {revising && closing === undefined ? (
+          <RevisionPanel
+            revision={revision}
+            data={earlier}
+            annotator={annotator}
+            scope={scope}
+            answering={answerArea}
+            onBack={backToBatch}
+          />
+        ) : (
+          answerArea
+        )}
       </aside>
       {preparing && noticeSlot !== null ? createPortal(<PreparingBand />, noticeSlot) : null}
-      {recovery.found && noticeSlot !== null ? createPortal(<RecoveredNotice />, noticeSlot) : null}
+      {recovery.found && !revising && noticeSlot !== null
+        ? createPortal(<RecoveredNotice />, noticeSlot)
+        : null}
       <ShortcutsDialog
         open={shortcutsOpen}
         onOpenChange={setShortcutsOpen}
-        rows={shortcutRows(shown, asks)}
+        rows={shortcutRows(shown, asks, revision.stage, earlier?.inRepair === true)}
         onReplayGuide={shown === null ? undefined : guide.replay}
       />
       {notice === undefined || !freed.known ? null : (
@@ -675,7 +857,21 @@ export function AnnotateSequence(props: AnnotateSequenceProps): ReactNode {
 }
 
 // The keys that work on the sequence: «R» only where she can recompute, Enter with proposals.
-function shortcutRows(shown: SequenceToAnswer | null, asks: boolean): readonly ShortcutRow[] {
+// An earlier answer that she only looks at takes the keys of the view, and «A» answers it again
+// unless the sequence is in repair.
+function shortcutRows(
+  shown: SequenceToAnswer | null,
+  asks: boolean,
+  stage: RevisionStage | undefined,
+  inRepair: boolean,
+): readonly ShortcutRow[] {
+  if (stage === 'viewing' && !inRepair) {
+    const again = { keys: AGAIN_KEY, text: REVISE_TEXTS.answerAgain, controls: [AGAIN_KEY] };
+    return [...LOOKING_ROWS, again];
+  }
+  if (stage === 'viewing' || stage === 'saved') {
+    return LOOKING_ROWS;
+  }
   const rows = SHORTCUT_ROWS.filter(
     (row) => asks || !row.controls.includes(RECOMPUTE_KEY.toUpperCase()),
   );
@@ -694,16 +890,22 @@ function shortcutRows(shown: SequenceToAnswer | null, asks: boolean): readonly S
  * @param left - The sequences left, the one on the canvas included, once the core answers.
  * @param waiting - The sequences whose photos are not here yet (frame 925:130196).
  * @param tools - The controls of the screen at the bar's end, such as the button «Atajos».
+ * @param revising - Whether an earlier answer shows, whose place in the batch nothing tells.
  */
 function useBatchBar(
   batch: BatchOfAssignment | undefined,
   left: number | undefined,
   waiting: number,
   tools: ReactNode,
+  revising: boolean,
 ): void {
   const code = batch?.code;
   const size = batch?.size;
   const bar = useMemo((): ScreenBar => {
+    if (revising) {
+      const batchCrumb = code === undefined ? [] : [{ label: TEXTS.batch(code) }];
+      return { crumbs: [...batchCrumb, { label: REVISE_TEXTS.batchCrumb }], tools };
+    }
     if (left === undefined) {
       return { crumbs: code === undefined ? [] : [{ label: TEXTS.batch(code) }], tools };
     }
@@ -734,7 +936,7 @@ function useBatchBar(
       status,
       tools,
     };
-  }, [code, size, left, waiting, tools]);
+  }, [code, size, left, waiting, tools, revising]);
   useScreenBar(bar);
 }
 
@@ -758,7 +960,16 @@ function SequenceArea({
   onContinue,
   onBroken,
   onEnded,
+  revising,
+  nothingToRevise,
+  onBackToBatch,
+  onReview,
 }: {
+  /** Whether the area shows an earlier answer, which has its own wait and its way back. */
+  readonly revising: boolean;
+  readonly nothingToRevise: NothingToRevise | undefined;
+  readonly onBackToBatch: () => void;
+  readonly onReview: (() => void) | undefined;
   readonly editing: CanvasEditing | undefined;
   readonly awaited: string | undefined;
   readonly other: OtherBatch | undefined;
@@ -796,7 +1007,7 @@ function SequenceArea({
   if (sequence.kind === 'loading') {
     return (
       <div className="annotate__state" role="status">
-        <p>{TEXTS.loading}</p>
+        <p>{revising ? REVISE_TEXTS.loading : TEXTS.loading}</p>
       </div>
     );
   }
@@ -808,9 +1019,16 @@ function SequenceArea({
           title={sequence.message}
           headingLevel={2}
           action={
-            <Button variant={ButtonVariant.Secondary} onClick={onRetry}>
-              {TEXTS.retry}
-            </Button>
+            <>
+              <Button variant={ButtonVariant.Secondary} onClick={onRetry}>
+                {TEXTS.retry}
+              </Button>
+              {revising ? (
+                <Button variant={ButtonVariant.Text} onClick={onBackToBatch}>
+                  {REVISE_TEXTS.back}
+                </Button>
+              ) : null}
+            </>
           }
         >
           {null}
@@ -848,9 +1066,30 @@ function SequenceArea({
       </div>
     );
   }
+  if (nothingToRevise !== undefined) {
+    return (
+      <div className="annotate__state">
+        <EmptyState
+          icon={<Glyph name="clock" />}
+          title={
+            nothingToRevise === 'answer-gone' ? REVISE_TEXTS.answerGone : REVISE_TEXTS.notInBatch
+          }
+          headingLevel={2}
+          action={
+            <Button variant={ButtonVariant.Secondary} onClick={onBackToBatch}>
+              {REVISE_TEXTS.back}
+            </Button>
+          }
+        >
+          {nothingToRevise === 'answer-gone' ? <p>{REVISE_TEXTS.answerGoneWhy}</p> : null}
+        </EmptyState>
+      </div>
+    );
+  }
   if (sequence.value === null) {
     return (
       <NothingLeft
+        onReview={onReview}
         onFinished={onEnded}
         annotator={annotator}
         assignment={assignment}

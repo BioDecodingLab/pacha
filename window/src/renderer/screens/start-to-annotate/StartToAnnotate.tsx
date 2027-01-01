@@ -24,6 +24,7 @@ import { TEXTS } from '../annotate-sequence/texts.ts';
 import { HandBackDialog } from '../hand-back/HandBackDialog.tsx';
 import type { OpenWork } from '../hand-back/hand-back-view.ts';
 import { HOME } from '../home/texts.ts';
+import { useAddressedRecord } from '../../shell/screen-route.ts';
 import { readOpenAssignment } from '../take-a-batch/reading.ts';
 import { TakeABatch, type TakeABatchProps } from '../take-a-batch/TakeABatch.tsx';
 
@@ -33,6 +34,11 @@ type Assignment = components['schemas']['AssignmentSummary'];
 export interface StartToAnnotateProps extends Pick<TakeABatchProps, 'settleMs' | 'retryMs'> {
   /** Whether the canvas opens at once on the batch that the person already holds. */
   readonly resume?: boolean | undefined;
+  /**
+   * The sequence that the address names, which opens the view of her earlier answer on it
+   * (UC-51 V3).
+   */
+  readonly addressed?: string | undefined;
 }
 
 /**
@@ -56,6 +62,7 @@ interface CanvasProps {
   readonly onHandBack: (open: OpenWork) => void;
   readonly onContinue: (other: Assignment) => void;
   readonly handingBack: boolean;
+  readonly addressed: string | undefined;
 }
 
 // The canvas takes the focus when it replaces the page, because the button that the person
@@ -69,6 +76,7 @@ function Canvas({
   onHandBack,
   onContinue,
   handingBack,
+  addressed,
 }: CanvasProps): ReactNode {
   const wrapper = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -84,6 +92,7 @@ function Canvas({
         onHandBack={onHandBack}
         onContinue={onContinue}
         handingBack={handingBack}
+        addressed={addressed}
       />
     </div>
   );
@@ -96,7 +105,13 @@ function Canvas({
  *     waits of the take, which the window gives none of.
  * @returns The screen that the person is on.
  */
-export function StartToAnnotate({ resume = false, ...waits }: StartToAnnotateProps): ReactNode {
+export function StartToAnnotate({
+  resume = false,
+  addressed,
+  ...waits
+}: StartToAnnotateProps): ReactNode {
+  // The address names a sequence of the batch that she holds, so the next batch opens no view.
+  const [named, setNamed] = useState(addressed);
   const person = useCurrentPerson();
   const api = useLocalApi();
   const [started, setStarted] = useState<Assignment | undefined>(undefined);
@@ -135,11 +150,16 @@ export function StartToAnnotate({ resume = false, ...waits }: StartToAnnotatePro
           annotator={person}
           assignment={started}
           onTakeAnother={() => {
+            setNamed(undefined);
             setStarted(undefined);
           }}
           onHandBack={setLeaving}
-          onContinue={setStarted}
+          onContinue={(other) => {
+            setNamed(undefined);
+            setStarted(other);
+          }}
           handingBack={leaving !== undefined}
+          addressed={named}
         />
         {leaving === undefined ? null : (
           <HandBackDialog
@@ -154,6 +174,7 @@ export function StartToAnnotate({ resume = false, ...waits }: StartToAnnotatePro
             onLeave={() => {
               setLeaving(undefined);
               setLeftBatch(true);
+              setNamed(undefined);
               setStarted(undefined);
             }}
           />
@@ -173,5 +194,7 @@ export function StartToAnnotate({ resume = false, ...waits }: StartToAnnotatePro
  * @returns The screen that the person is on.
  */
 export function ResumeToAnnotate(): ReactNode {
-  return <StartToAnnotate resume />;
+  // Another address is another visit, so a search result opens afresh while the screen is up.
+  const named = useAddressedRecord();
+  return <StartToAnnotate key={named ?? ''} resume addressed={named} />;
 }

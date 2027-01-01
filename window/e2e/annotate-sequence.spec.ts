@@ -96,6 +96,16 @@ const STATES = [
   'fetching-again',
   'sent-to-repair',
   'photo-waits',
+  'earlier-offered',
+  'earlier-answer',
+  'earlier-elsewhere',
+  'earlier-in-repair',
+  'earlier-answering',
+  'earlier-needs',
+  'earlier-read-failed',
+  'earlier-needs-failed',
+  'earlier-answer-gone',
+  'earlier-not-in-batch',
 ] as const;
 
 // The states that the Figma draws, with a baseline at each width: frame 46:841 (sequence and
@@ -181,6 +191,11 @@ const BASELINES = [
   'fetching-again',
   'sent-to-repair',
   'photo-waits',
+  // Frame 182:17340 draws the current answer. The answering and the needs have no frame of
+  // their own, so their baselines record the refinements.
+  'earlier-answer',
+  'earlier-answering',
+  'earlier-needs',
 ] as const;
 
 // The states whose dialog hides the screen from the accessibility tree and covers it with a veil.
@@ -295,12 +310,22 @@ async function settled(page: Page, state: string): Promise<void> {
     'fetching-again': 'otra vez desde la nube',
     'photo-waits': 'Esta foto espera la conexión.',
     'sent-to-repair': 'fue a reparación',
+    'earlier-offered': 'Mis respuestas',
+    'earlier-answering': 'Respondes de nuevo esta secuencia.',
   };
   // The answer panel reads its fields after the first paint, so each state of the panel waits
   // for the text that only that state shows. A story whose play function makes several clicks
   // waits for the text of its last click, since axe reads a chip while its state still changes.
   const panel: Record<string, string> = {
     answering: 'Sexo: No se ve',
+    'earlier-answer': 'Si respondes de nuevo',
+    'earlier-elsewhere': 'este lote no pregunta: hecho',
+    'earlier-in-repair': 'Esta secuencia está en reparación',
+    'earlier-needs': 'faltan 2 respuestas que coincidan',
+    'earlier-needs-failed': 'Volver a intentarlo',
+    'earlier-read-failed': 'Volver a intentarlo',
+    'earlier-answer-gone': 'Ya no tienes una respuesta actual en esa secuencia.',
+    'earlier-not-in-batch': 'Esa secuencia no la respondiste con este lote.',
     'species-done': 'Especie resuelta',
     'field-done': 'Este campo ya está resuelto: PACHA no te lo pregunta.',
     'people-and-vehicles':
@@ -361,6 +386,13 @@ async function settled(page: Page, state: string): Promise<void> {
     await expect(
       page.getByRole('button', { name: 'Sugerencia para Animal 1, sin guardar' }),
     ).toBeVisible();
+  } else if (
+    state === 'earlier-not-in-batch' ||
+    state === 'earlier-read-failed' ||
+    state === 'earlier-answer-gone'
+  ) {
+    // No sequence of hers shows, so no photo does.
+    await expect(page.getByRole('button', { name: 'Volver al lote' })).toBeVisible();
   } else if (state === 'clip') {
     await expect(page.getByRole('button', { name: 'Reproducir el video' })).toBeEnabled();
   } else {
@@ -454,6 +486,8 @@ for (const state of [
   'guide-proposals',
   'recompute',
   'recomputed',
+  'earlier-answer',
+  'earlier-needs',
 ] as const) {
   test(`the state «${state}» has no violation in the dark mode`, async ({
     page,
@@ -492,7 +526,19 @@ for (const state of BASELINES) {
         'sent-to-repair',
         'photo-waits',
       ].includes(state);
-      if (!rests && DIALOG_STATES[state] === undefined && END_DIALOGS[state] === undefined) {
+      // Below 1024 px the needs of an earlier sequence lie below the fold, under the photo, and the
+      // heading that took the focus scrolls the screen to them.
+      // Below 1024 px the line with «Cancelar» and the warning of a removal lies under the photo,
+      // and where the press left the screen varies, so the baseline scrolls to that line.
+      if (state === 'earlier-answering' && width < 1024) {
+        await page.getByText('Respondes de nuevo esta secuencia.').evaluate((line) => {
+          line.parentElement?.scrollIntoView({ block: 'center' });
+        });
+      } else if (state === 'earlier-needs' && width < 1024) {
+        await expect(
+          page.getByRole('heading', { name: 'Lo que falta para ser Final' }),
+        ).toBeInViewport();
+      } else if (!rests && DIALOG_STATES[state] === undefined && END_DIALOGS[state] === undefined) {
         await stageIsInTheWindow(page, state);
       }
       // Below 1024 px the whole screen scrolls, and the story rests at its head, where the photo
@@ -538,6 +584,37 @@ for (const state of BASELINES) {
     });
   }
 }
+
+test('an annotator changes an earlier answer with the keyboard alone (UC-02 V10)', async ({
+  page,
+  origin,
+  storyIds,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await openStory(page, origin, storyIds, `${STORY}earlier-offered`);
+  await expect(page.getByRole('button', { name: 'Ver mis respuestas de este lote' })).toBeVisible();
+  await startAtTheTop(page);
+
+  await tabTo(page, page.getByRole('button', { name: 'Ver mis respuestas de este lote' }));
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Tu respuesta actual' })).toBeFocused();
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
+  await page.keyboard.press('a');
+  await expect(page.getByText('Respondes de nuevo esta secuencia.')).toBeFocused();
+  // The key 1 picks the first species of the short list for the selected animal.
+  await expect(page.getByRole('radio', { name: /Tapir de montaña/u }).first()).toBeVisible();
+  await page.keyboard.press('1');
+  await page.keyboard.press('a');
+  const saved = page.getByRole('dialog');
+  await expect(saved.getByRole('button', { name: /^Ver lo que falta/u })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Lo que falta para ser Final' })).toBeFocused();
+  expect(await scanAccessibility(page)).toHaveProperty('violations', []);
+  await tabTo(page, page.getByRole('button', { name: 'Seguir con el lote' }));
+  await page.keyboard.press('Enter');
+
+  await expect(page.getByRole('heading', { name: 'Lo que falta para ser Final' })).toHaveCount(0);
+});
 
 test('an annotator looks through a sequence and brightens a photo with the keyboard alone (UC-02 step 2)', async ({
   page,
