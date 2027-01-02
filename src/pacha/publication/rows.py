@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import NewType
 
-from pacha.shared_kernel.dtos import Position
+from pacha.shared_kernel.dtos import Box, Position
 from pacha.shared_kernel.enumerations import (
     CaptureMethod,
     ClassificationMethod,
@@ -322,21 +322,38 @@ class ObservationTag:
 
 
 @dataclass(frozen=True, slots=True)
+class SpanRow:
+    """One stretch of a behaviour that the vote put in force on an animal (D-689).
+
+    Attributes:
+        track: The animal's track.
+        value: The behaviour.
+        start: When the behaviour starts.
+        end: When it ends.
+    """
+
+    track: TrackId
+    value: FieldValueId
+    start: dt.datetime
+    end: dt.datetime
+
+
+@dataclass(frozen=True, slots=True)
 class ObservationRow:  # pylint: disable=too-many-instance-attributes  # One per column of Camtrap DP's observations table that PACHA fills.
     """One observation of a package: one animal of a sequence, or the sequence when no track.
 
-    The package writes every observation at the level «event», with the sequence as its event, so
-    the row holds no medium (UC-11 main.2). Each column is None or empty where the level gave no
-    value. The classification timestamp, the box and the individual's position stay out until a
-    task fills them.
+    In ``PackageSources`` each row is one of the level «event», with the sequence as its event, so
+    it holds no medium. A ``BoxRow`` holds a copy of a row with the medium and the box that the
+    level «media» adds (UC-11 main.2). Each column is None or empty where the level gave no value.
+    The classification timestamp and the individual's position stay out until a task fills them.
 
     Attributes:
         observation_id: The identifier of the observation, the same on every export of the same
             facts.
         deployment: The deployment that the event belongs to.
         sequence: The event.
-        event_start: The moment of the event's first medium.
-        event_end: The moment of the event's last medium.
+        event_start: The moment of the event's first medium, or the start of a behaviour span.
+        event_end: The moment of the event's last medium, or the end of a behaviour span.
         observation_type: What the observation shows.
         scientific_name: The species at the rank at which it became Final, such as a genus.
         count: The number of animals.
@@ -348,6 +365,8 @@ class ObservationRow:  # pylint: disable=too-many-instance-attributes  # One per
         classification_probability: The model's confidence, or None for a person.
         tags: The values of the fields with no standard column, in order.
         comments: What a reader needs to know about the observation, or None.
+        track: The animal's track, which no table writes; the box of an animal finds its
+            observation by it. None for a sequence without a track.
     """
 
     observation_id: CamtrapObservationId
@@ -366,6 +385,42 @@ class ObservationRow:  # pylint: disable=too-many-instance-attributes  # One per
     classification_probability: float | None = None
     tags: tuple[ObservationTag, ...] = ()
     comments: str | None = None
+    track: TrackId | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FoundBox:
+    """A box that the vote put in force on an animal, as Annotation keeps it (D-687).
+
+    Attributes:
+        sequence: The animal's sequence.
+        track: The animal's track.
+        medium: The photo or clip that the box lies on.
+        instant: How far into the clip the box's frame lies, or None for a photo.
+        box: The box, relative to the photo or frame.
+    """
+
+    sequence: SequenceId
+    track: TrackId
+    medium: MediaId
+    instant: dt.timedelta | None
+    box: Box
+
+
+@dataclass(frozen=True, slots=True)
+class BoxRow:
+    """One row of the level «media»: where one animal stands on one photo or frame (D-208).
+
+    Attributes:
+        observation: The facts that the row repeats from the animal's row of the level «event»,
+            with the moment of the photo or frame as both ends and no count, behaviour or tag.
+        medium: The photo or clip.
+        box: The box, relative to the photo or frame.
+    """
+
+    observation: ObservationRow
+    medium: MediaId
+    box: Box
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,8 +456,8 @@ class PackageSources:
         media: The media of those deployments that a package may name, in the order of their
             moments.
         sequences: The sequences of those media, in the order of their moments.
-        observations: The observations at the level that the reads made, in the order of their
-            sequences.
+        observations: The observations of the level «event» that the reads made, in the order of
+            their sequences. The export keeps the box rows apart, one deployment at a time.
         left_out: What the reads kept out of the package, which the preview counts.
     """
 

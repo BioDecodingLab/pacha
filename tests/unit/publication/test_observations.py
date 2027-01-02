@@ -22,6 +22,7 @@ from pacha.publication.rows import (
     ObservationTag,
     ObservationType,
     SequenceRow,
+    SpanRow,
     TrackRow,
     ValueFacts,
 )
@@ -153,6 +154,63 @@ def test_a_behaviour_that_nobody_gave_leaves_one_observation_with_no_behaviour()
     row = _one(_gave(SPECIES, TAPIR), _gave(BEHAVIOUR, kind=FinalKind.NOT_VISIBLE))
 
     assert row.behavior is None
+
+
+def _span(track: TrackRow, value: ValueFacts, first: int, last: int) -> SpanRow:
+    moment = START + dt.timedelta(seconds=first)
+    return SpanRow(track.id, value.id, moment, START + dt.timedelta(seconds=last))
+
+
+def test_each_span_of_a_behaviour_gives_one_observation_from_its_start_to_its_end() -> None:
+    walks, eats, track = value_facts("Walks"), value_facts("Eats"), _track(1)
+    # The two spans of walking start together, and the later one comes first in the list.
+    spans = [_span(track, walks, 1, 4), _span(track, walks, 1, 2)]
+    fields = [_gave(SPECIES, TAPIR, track=track), _gave(BEHAVIOUR, walks, eats, track=track)]
+
+    rows = observations_of([SEQUENCE], [track], fields, spans=spans)
+
+    assert [(row.behavior, row.event_start, row.event_end) for row in rows] == [
+        ("Eats", SEQUENCE.start, SEQUENCE.end),
+        ("Walks", spans[1].start, spans[1].end),
+        ("Walks", spans[0].start, spans[0].end),
+    ]
+    assert len({row.observation_id for row in rows}) == 3
+    assert rows == observations_of([SEQUENCE], [track], fields, spans=spans)
+
+
+def test_the_span_of_a_behaviour_that_no_field_gives_adds_no_observation() -> None:
+    walks, eats, track = value_facts("Walks"), value_facts("Eats"), _track(1)
+    other = _track(2)
+    # One span is of a value that stays out, as a restricted field's is, and the other is of
+    # another animal.
+    spans = [_span(track, eats, 1, 2), _span(other, walks, 1, 2)]
+
+    rows = observations_of([SEQUENCE], [track], [_gave(BEHAVIOUR, walks)], spans=spans)
+
+    assert [(row.event_start, row.event_end) for row in rows] == [(SEQUENCE.start, SEQUENCE.end)]
+
+
+def test_two_spans_of_a_behaviour_that_end_together_get_different_identifiers() -> None:
+    walks, track = value_facts("Walks"), _track(1)
+    spans = [_span(track, walks, 1, 9), _span(track, walks, 7, 9)]
+
+    rows = observations_of([SEQUENCE], [track], [_gave(BEHAVIOUR, walks, track=track)], spans=spans)
+
+    assert len({row.observation_id for row in rows}) == 2
+
+
+def test_a_behaviour_that_the_period_cut_away_leaves_its_animal_a_row_without_it() -> None:
+    walks, first, second = value_facts("Walks"), _track(1), _track(2)
+    # One field of the whole sequence gives both animals the behaviour, and the period cut away
+    # only the first one's spans.
+    fields = [_gave(COUNT, number=2), _gave(BEHAVIOUR, walks)]
+
+    rows = observations_of([SEQUENCE], [first, second], fields, cut_away={(first.id, walks.id)})
+
+    assert [(row.track, row.behavior, row.count) for row in rows] == [
+        (first.id, None, 2),
+        (second.id, "Walks", 2),
+    ]
 
 
 def test_two_sequences_with_the_same_facts_get_different_identifiers() -> None:

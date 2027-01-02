@@ -15,7 +15,9 @@ values that the vote puts ahead on a field that is not Final, which Annotation a
 level «models only» reads the proposals of the finished runs that used the organisation's usual
 settings, with their probability, and gives a label only at or above its category's threshold
 (D-316). Publication counts no answer, since the consensus rule exists once (D-1046, D-530);
-``pacha.publication.levels`` picks among the kept values.
+``pacha.publication.levels`` picks among the kept values. The behaviour spans that Annotation
+keeps in force become observations of their own, and ``pacha.publication.box_rows`` reads the
+boxes apart.
 """
 
 import dataclasses
@@ -34,7 +36,7 @@ from pacha.publication.levels import (
     model_labels,
     people_fields,
 )
-from pacha.publication.observations import observations_of
+from pacha.publication.observations import AnimalBehaviour, observations_of
 from pacha.publication.rows import (
     CameraRow,
     DeploymentRow,
@@ -44,6 +46,7 @@ from pacha.publication.rows import (
     MediumRow,
     PackageSources,
     SequenceRow,
+    SpanRow,
     StationRow,
     TrackRow,
     ValueFacts,
@@ -243,6 +246,14 @@ WHERE list_contains($listed::VARCHAR[], v.field_of_a_sequence)
 """,
     (ScopedTable(Module.ANNOTATION, "field_of_a_sequence_values_ahead", "field_of_a_sequence"),),
 )
+# The vote keeps the spans of each animal's behaviours that it put in force (D-689).
+_SPANS: Final = ScopedQuery(
+    """
+SELECT sequence, track, value, span FROM annotation.span_in_force
+WHERE list_contains($listed::VARCHAR[], sequence)
+""",
+    (ScopedTable(Module.ANNOTATION, "span_in_force", "sequence"),),
+)
 # The levels that count people's answers read every readable field of the sequences with what
 # Annotation kept on it. An answer counts as the vote counts it: it arrived, it counts and it is
 # the latest of its author (D-370, D-241). An expert's answer that a doubt flags gives no vote,
@@ -300,6 +311,20 @@ WHERE list_contains($listed::VARCHAR[], ov.observation)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class _PeriodSpans:
+    """The behaviour spans in force, as the export's period leaves them.
+
+    Attributes:
+        inside: The spans that share an instant with the export's period, or every span when no
+            period is set.
+        cut_away: The behaviours of an animal whose spans all lie outside the period.
+    """
+
+    inside: Sequence[SpanRow]
+    cut_away: frozenset[AnimalBehaviour]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class _Reads:  # pylint: disable=too-many-instance-attributes  # One per read that a package picks from.
     """Everything that one session read, which the package of each design picks from.
 
@@ -315,6 +340,7 @@ class _Reads:  # pylint: disable=too-many-instance-attributes  # One per read th
         trashed: The media in «Papelera» or erased of each deployment, inside the period.
         readable: The readable fields of each sequence.
         restricted: The restricted fields of each sequence.
+        spans: The behaviour spans in force, as the period leaves them.
     """
 
     designs_of: Mapping[DeploymentId, frozenset[SamplingDesign]]
@@ -327,6 +353,7 @@ class _Reads:  # pylint: disable=too-many-instance-attributes  # One per read th
     trashed: Mapping[DeploymentId, int]
     readable: Mapping[SequenceId, int]
     restricted: Mapping[SequenceId, frozenset[ObservationFieldId]]
+    spans: _PeriodSpans
 
 
 def read_packages(
@@ -398,7 +425,52 @@ def _read(
         trashed=_trashed(connection, deployments, period),
         readable=readable,
         restricted=restricted,
+        spans=_spans(connection, sequences, deployments, period, level),
     )
+
+
+def _spans(
+    connection: CopiedTables,
+    sequences: Iterable[SequenceRow],
+    deployments: Mapping[DeploymentId, DeploymentRow],
+    days: Period | None,
+    level: EvidenceLevel,
+) -> _PeriodSpans:
+    """Read the behaviour spans in force, and set apart the behaviours that the period cuts away.
+
+    Only people's answers give a span, so the level «models only» reads none.
+    """
+    if level is EvidenceLevel.MODELS_ONLY:
+        return _PeriodSpans([], frozenset())
+    deployment_of = {str(item.id): deployments[item.deployment] for item in sequences}
+    inside: list[SpanRow] = []
+    outside: set[AnimalBehaviour] = set()
+    for row in connection.scoped_rows(_SPANS, _listed(deployment_of)):
+        when = cast("Interval[dt.datetime]", from_column(Interval[dt.datetime], str(row["span"])))
+        span = SpanRow(
+            track=TrackId(_uuid(row["track"])),
+            value=FieldValueId(_uuid(row["value"])),
+            start=when.start,
+            # The vote keeps both ends of every span, so none stays open.
+            end=cast("dt.datetime", when.end),
+        )
+        # A sequence that straddles an edge of the period keeps only its media inside the period,
+        # so a span wholly outside the period stays out too (D-764). The deployment's own dates
+        # decide nothing here, because a photo taken outside them can stay in the package
+        # (UC-14 E2).
+        if days is None or _overlaps_period(span, deployment_of[str(row["sequence"])], days):
+            inside.append(span)
+        else:
+            outside.add((span.track, span.value))
+    # One span inside the period keeps the behaviour, with the rows of its spans inside alone.
+    kept = {(span.track, span.value) for span in inside}
+    return _PeriodSpans(inside, frozenset(outside - kept))
+
+
+def _overlaps_period(span: SpanRow, deployment: DeploymentRow, days: Period) -> bool:
+    """Tell whether a span shares an instant with the period, by the clock of its deployment."""
+    first, last = period_window(days, deployment.utc_offset)
+    return span.end >= first and span.start <= last
 
 
 def _package(
@@ -421,7 +493,12 @@ def _package(
     own_media = [item for item in reads.media if item.deployment in held]
     own_sequences = [item for item in reads.sequences if item.deployment in held]
     observations = observations_of(
-        own_sequences, reads.tracks, reads.fields, unclassified=reads.unclassified
+        own_sequences,
+        reads.tracks,
+        reads.fields,
+        unclassified=reads.unclassified,
+        spans=reads.spans.inside,
+        cut_away=reads.spans.cut_away,
     )
     return PackageSources(
         design=design,

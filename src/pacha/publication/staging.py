@@ -12,7 +12,7 @@ import contextlib
 import logging
 import shutil
 import uuid
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -22,7 +22,7 @@ from pacha.publication.checks import Problem, validate_package
 from pacha.publication.descriptor import package_name
 from pacha.publication.metadata import PackageMetadata
 from pacha.publication.package import FilePlan, StagedFiles, stage_files
-from pacha.publication.rows import PackageSources
+from pacha.publication.rows import BoxRow, PackageSources
 from pacha.shared_kernel.dtos import ExportRequest, Position
 from pacha.shared_kernel.enumerations import SamplingDesign
 from pacha.shared_kernel.errors import InvalidInputError
@@ -95,7 +95,7 @@ class StagedExport:
         """The packages that this export built, in the order it built them."""
         return tuple(self._packages)
 
-    def add(
+    def add(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per thing that a package is built from.
         self,
         sources: PackageSources,
         metadata: PackageMetadata,
@@ -103,6 +103,7 @@ class StagedExport:
         copy: FileCopy | None = None,
         exact_places: Iterable[Position] = (),
         restore: Callable[[Path], None] | None = None,
+        boxes: Iterable[Sequence[BoxRow]] = (),
     ) -> StagedPackage:
         """Write a package into a folder of its own and validate it.
 
@@ -115,6 +116,7 @@ class StagedExport:
                 looks for later.
             restore: Puts the files that a stopped export finished into the package's folder
                 before the copy, which then copies only the others (UC-11 E6.2).
+            boxes: The box rows of the package, one group for each deployment.
 
         Returns:
             The package, with the problems that the validation found.
@@ -134,7 +136,7 @@ class StagedExport:
         if copy is not None:
             copied = stage_files(sources, copy.plan, copy.store, folder, after_each=copy.after_each)
             sources = copied.sources
-        write_package(folder, sources, metadata)
+        write_package(folder, sources, metadata, boxes)
         staged = StagedPackage(
             name,
             folder,

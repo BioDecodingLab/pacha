@@ -280,6 +280,20 @@ def test_the_sequences_that_go_out_unclassified_are_counted_over_the_packages() 
     assert counts[_REASONS.UNCLASSIFIED_SEQUENCE] == 2
 
 
+def test_a_sequence_with_two_unclassified_rows_counts_once_as_left_out() -> None:
+    # Two spans of a behaviour give two rows of one sequence that no field classified.
+    rows = tuple(
+        dataclasses.replace(observation(number), observation_type=ObservationType.UNCLASSIFIED)
+        for number in (1, 2)
+    )
+    read = {SamplingDesign.SIMPLE_RANDOM: sources(observations=rows)}
+
+    preview = preview_of(read, request(), OrganisationChoices(), frozenset())
+
+    assert _counts(preview)[_REASONS.UNCLASSIFIED_SEQUENCE] == 1
+    assert preview.packages[0].observations == 2
+
+
 def test_the_preview_lists_the_offered_tags_that_the_packages_carry_in_order() -> None:
     coat, notes, unused, hidden = (
         ObservationFieldId(uuid.UUID(int=number)) for number in (9, 3, 5, 7)

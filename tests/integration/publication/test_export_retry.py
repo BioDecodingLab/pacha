@@ -41,7 +41,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import DeploymentId, PublishedPackageId, TaskId
-from pacha.shared_kernel.own_lock import open_file, save_locked
+from pacha.shared_kernel.own_lock import open_file, read_locked, save_locked
 from pacha.shared_kernel.record_files import PARTIAL_SUFFIX
 from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.work import CoreClosingError
@@ -171,6 +171,33 @@ def test_an_export_stopped_after_any_file_and_retried_writes_the_bytes_of_one_ne
 
             assert _written(world) == expected
             assert not _files(_staging(world))
+
+
+def test_a_retry_writes_the_box_rows_that_the_stopped_export_read(
+    stoppable: tuple[PublicationWorld, FailingApart],
+) -> None:
+    world, apart = stoppable
+    _take_photos(world, _four_photos())
+    world.files.arrange(
+        Module.ANNOTATION,
+        "box_in_force",
+        {
+            "id": uuid.UUID(int=1),
+            "sequence": SEASON.tapir,
+            "track": uuid.UUID(int=4001),
+            "medium": SEASON.media[SEASON.tapir][0],
+            "box": json.dumps([0.1, 0.2, 0.3, 0.4]),
+        },
+    )
+    task = _stop(world, apart, world.request(media_content=MediaContent.FILES))
+    # The retry goes on from the kept plans and opens no session, so this box cannot reach it.
+    _change(world, Module.ANNOTATION, 'DELETE FROM "box_in_force"')
+
+    _retry(world, task)
+
+    (package,) = (path for path in world.out.iterdir() if not path.name.startswith("."))
+    table = (package / "observations.csv").read_text(encoding="utf-8")
+    assert table.count(",media,") == 1
 
 
 _CHANGES: Final = {
@@ -745,7 +772,16 @@ def _keep_in_another_form(kept: Path) -> None:
     save_locked(kept, b'{"job": {}, "plans": null}')
 
 
-@pytest.mark.parametrize("spoil", [_damage, _keep_in_another_form])
+def _keep_plans_without_boxes(kept: Path) -> None:
+    # A plan from before PACHA exported boxes names no kept box rows, and a retry from it would
+    # write a package that lacks every box.
+    form = json.loads(read_locked(kept))
+    for plan in form["plans"]:
+        del plan["boxed"]
+    save_locked(kept, json.dumps(form).encode())
+
+
+@pytest.mark.parametrize("spoil", [_damage, _keep_in_another_form, _keep_plans_without_boxes])
 def test_a_retry_that_cannot_read_the_kept_request_asks_for_a_new_export(
     stoppable: tuple[PublicationWorld, FailingApart], spoil: Callable[[Path], None]
 ) -> None:

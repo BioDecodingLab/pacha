@@ -9,6 +9,7 @@ import dataclasses
 import datetime as dt
 import json
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -16,8 +17,9 @@ import pytest
 from pacha.publication import standard
 from pacha.publication.camtrap_dp import COLUMNS, write_package
 from pacha.publication.metadata import PackageMetadata, Places
-from pacha.publication.rows import ObservationTag, PackageSources
+from pacha.publication.rows import BoxRow, ObservationTag, PackageSources
 from pacha.publication.standard import Table
+from pacha.shared_kernel.dtos import Box
 from pacha.shared_kernel.enumerations import (
     ClassificationMethod,
     MediaKind,
@@ -49,6 +51,25 @@ def _written(folder: Path, held: PackageSources, metadata: PackageMetadata = MET
     folder.mkdir(parents=True, exist_ok=True)
     write_package(folder, held, metadata)
     return folder
+
+
+def test_the_writer_writes_a_group_of_box_rows_before_it_asks_for_the_next(
+    tmp_path: Path,
+) -> None:
+    box = Box(bbox_x=0.1, bbox_y=0.2, bbox_width=0.3, bbox_height=0.4)
+    row = BoxRow(observation(), medium().id, box)
+    first_written: list[bool] = []
+
+    def groups() -> Iterator[list[BoxRow]]:
+        # Enough rows to overflow the write buffer, so the disk shows some of them.
+        yield [row] * 200
+        table = tmp_path / Table.OBSERVATIONS.file_name
+        first_written.append(",media," in table.read_text(encoding="utf-8"))
+        yield [row]
+
+    write_package(tmp_path, sources(), METADATA, groups())
+
+    assert first_written == [True]
 
 
 @pytest.mark.parametrize("table", list(Table))

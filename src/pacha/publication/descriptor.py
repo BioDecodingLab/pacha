@@ -80,12 +80,16 @@ def _ascii(text: str) -> str:
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
 
 
-def package_descriptor(sources: PackageSources, metadata: PackageMetadata) -> Descriptor:
+def package_descriptor(
+    sources: PackageSources, metadata: PackageMetadata, *, media_level: bool = False
+) -> Descriptor:
     """Build the descriptor of one package.
 
     Args:
         sources: What the package holds.
         metadata: What no table holds.
+        media_level: Whether ``observations.csv`` holds a row of the level «media», which the
+            project's metadata then names.
 
     Returns:
         The descriptor, ready to write as JSON. A key that the facts cannot fill is left out, so
@@ -103,7 +107,7 @@ def package_descriptor(sources: PackageSources, metadata: PackageMetadata) -> De
             _licence(metadata.licences.data, "data"),
             _licence(metadata.licences.media, "media"),
         ],
-        "project": _project(sources, metadata),
+        "project": _project(sources, metadata, media_level=media_level),
         "taxonomic": [{"scientificName": name} for name in _scientific_names(sources)],
     }
     descriptor.update(_spatial(sources, metadata))
@@ -144,14 +148,16 @@ def _licence(text: str, scope: str) -> Descriptor:
     return {"name": name, "title": text, "scope": scope}
 
 
-def _project(sources: PackageSources, metadata: PackageMetadata) -> Descriptor:
+def _project(
+    sources: PackageSources, metadata: PackageMetadata, *, media_level: bool
+) -> Descriptor:
     methods = {item.capture_method for item in sources.media}
     return {
         "title": metadata.title,
         "samplingDesign": sources.design.value,
         "captureMethod": [item.value for item in CaptureMethod if item in methods],
         "individualAnimals": any(row.individual for row in sources.observations),
-        "observationLevel": ["event"],
+        "observationLevel": ["media", "event"] if media_level else ["event"],
     }
 
 

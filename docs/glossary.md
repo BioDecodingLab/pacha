@@ -35,7 +35,7 @@ Annotation turns the media of a season into Final observation fields. The follow
 | field dependency | Depende de | The fields an observation field needs: a batch that asks the field also asks them where they are not Final. A circle of dependencies is refused. | The sex field depends on the species field. |
 | translation | traducción | The optional second name of a field or a value, one per language PACHA offers. A missing translation shows the original. | The field "Sex" shows "Sexo" on a Spanish screen. |
 | level of measurement | nivel de medición | The kind of scale a field's values lie on, which sets the field's agreement alpha: nominal, ordinal or ratio. | Life stage is ordinal: young before juvenile before adult. |
-| observationLevel | Nivel de la observación | Whether a classification applies to one file or to a whole event. PACHA records observations at event level, the sequence. | A bounding box is at media level. |
+| observationLevel | Nivel de la observación | Whether a classification applies to one file or to a whole event. PACHA records observations at event level, the sequence, and an export adds one row of media level for each box. | A bounding box is at media level. |
 | observationType | Tipo de observación | What kind of thing was recorded: animal, human, vehicle, blank, unknown or unclassified. | A roadside photo of a lorry is "vehicle". |
 | classificationMethod | Método de clasificación | Whether a person or a model made the latest classification: human or machine. | "machine" for a detector's proposal. |
 | classifiedBy | Clasificado por | The person or algorithm that classified. | A detector version. |

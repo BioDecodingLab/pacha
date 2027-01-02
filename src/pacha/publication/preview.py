@@ -87,10 +87,13 @@ def preview_of(
         )
         restricted |= package.left_out.restricted_fields
         left[ExportLeftOutReason.MEDIUM_IN_PAPELERA_OR_ERASED] += package.left_out.trashed_media
-        left[ExportLeftOutReason.UNCLASSIFIED_SEQUENCE] += sum(
-            1
-            for row in package.observations
-            if row.observation_type is ObservationType.UNCLASSIFIED
+        # A behaviour with several spans gives one row for each, so the count is of sequences.
+        left[ExportLeftOutReason.UNCLASSIFIED_SEQUENCE] += len(
+            {
+                row.sequence
+                for row in package.observations
+                if row.observation_type is ObservationType.UNCLASSIFIED
+            }
         )
         stations |= {
             item.station.id for item in package.deployments if item.station.position is not None
