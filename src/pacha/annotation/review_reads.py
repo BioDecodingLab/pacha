@@ -15,7 +15,6 @@ from typing import Final
 
 from pacha.annotation.answering import returned_during
 from pacha.annotation.arrived_state import ARRIVED_STATE, HELD_BY_ARRIVED_RECORDS
-from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.escalation_records import escalated_fields, held_fields
 from pacha.annotation.reviewing import AnswerRow, FieldFacts, HeldRow, MessageRow, ProposalRow
 from pacha.annotation.shown_boxes import HiddenBoxes
@@ -35,6 +34,7 @@ from pacha.shared_kernel.enumerations import (
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
 from pacha.shared_kernel.field_reading import joined_no_other
+from pacha.shared_kernel.given_answers import STILL_ANSWERS
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -574,7 +574,7 @@ class ReviewReads:
             "SELECT s.id,"  # noqa: S608  # nosec B608  # Fixed text, no value.
             " EXISTS (SELECT 1 FROM answer x JOIN observation xo ON xo.id = x.id"
             "  WHERE xo.field_of_a_sequence = s.id AND x.classified_by = :member"
-            "  AND x.id NOT IN (SELECT answer FROM discard_discarded_answers)),"
+            f"  AND {STILL_ANSWERS.format(answer='x')}),"
             " EXISTS (SELECT 1 FROM escalation_escalated_fields ef"
             "  JOIN assignment ea ON ea.id = ef.escalation"
             "  WHERE ef.field_of_a_sequence = s.id AND ea.assigned_by = :member"
@@ -598,9 +598,9 @@ class ReviewReads:
             The answers with the values they chose.
         """
         rows = self._connection.execute(
-            "SELECT a.id,"  # noqa: S608  # nosec B608  # The joined part is a module constant.
+            "SELECT a.id,"  # nosec B608  # The joined part is a module constant.
             " a.classified_by, a.author_role, a.answer_kind, a.comment, a.flagged,"
-            f" a.not_blind, a.counted AND NOT {NAMES_ANOTHER_SPECIES}, o.number_value,"
+            " a.not_blind, a.counted, o.number_value,"
             " COALESCE((SELECT json_group_array(v.field_value) FROM observation_values v"
             "  WHERE v.observation = a.id), '[]')"
             " FROM answer a JOIN observation o ON o.id = a.id"

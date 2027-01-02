@@ -19,6 +19,7 @@ from pacha.shared_kernel.dtos import RaisedCount, TrackView
 from pacha.shared_kernel.enumerations import FieldReaders, NotCountedReason, Role
 from pacha.shared_kernel.field_reading import may_answer
 from pacha.shared_kernel.files import to_column
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL
 from pacha.shared_kernel.identifiers import (
     BatchId,
     FieldOfASequenceId,
@@ -34,11 +35,13 @@ _ADMITTABLE: Final = (Role.COORDINATOR, Role.EXPERT, Role.SPECIALIST)
 
 # An answer that a coordinator counted again stays as the coordinator decided (CE-7, D-900).
 _COUNTED_ANSWERS: Final = (
-    "SELECT a.id, a.classified_by, o.arrived_at, f.field, d.organisation FROM observation o"
+    "SELECT a.id, a.classified_by,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " o.arrived_at, f.field, d.organisation FROM observation o"
     " JOIN answer a ON a.id = o.id"
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
     " JOIN observation_field d ON d.id = f.field"
-    " WHERE o.field_of_a_sequence = ? AND a.counted = 1 AND a.counted_later_at IS NULL"
+    f" WHERE o.field_of_a_sequence = ? AND {COUNTS_ONCE_FINAL.format(answer='a')}"
+    " AND a.counted_later_at IS NULL"
 )
 
 # The last version of the field that counts and arrived before the answer, in the order that
@@ -211,7 +214,8 @@ def refuse_restricted_answers(
         }
         if not may_answer(readers, held):
             connection.execute(
-                "UPDATE answer SET counted = 0, not_counted_reason = ? WHERE id = ?",
+                "UPDATE answer SET counted = 0, not_counted_reason = ?, stopped_by_species = NULL"
+                " WHERE id = ?",
                 (to_column(NotCountedReason.ROLE_OR_ACCESS_ENDED), str(answer)),
             )
 

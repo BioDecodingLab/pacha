@@ -31,6 +31,7 @@ from pacha.shared_kernel.enumerations import (
     NotCountedReason,
 )
 from pacha.shared_kernel.files import OwnFile, to_column
+from pacha.shared_kernel.given_answers import KEEPS_ITS_PLACE
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -95,7 +96,7 @@ assignment and which the rule page's preview reads as well (D-690).
 
 
 def answered_by(connection: sqlite3.Connection, holder: str, sequence: SequenceId) -> bool:
-    """Tell whether a person gave a counted answer on a sequence.
+    """Tell whether a person gave an answer on a sequence that still answers its field.
 
     Args:
         connection: The connection to Annotation's own file.
@@ -103,21 +104,24 @@ def answered_by(connection: sqlite3.Connection, holder: str, sequence: SequenceI
         sequence: The sequence.
 
     Returns:
-        True when one of her answers arrived, is Current and no coordinator discarded it.
+        True when one of her answers arrived, is Current and keeps its place: no coordinator
+        discarded it, and it names no individual of a species that a correction replaced.
     """
-    # An answer counts as the holder's while it is Current and no coordinator discarded it
-    # (D-521). An answer that waits is on her computer alone, so it completes nothing until it
-    # arrives (D-370, C52 of D-1079).
+    # An answer counts as the holder's while it is Current, unless a coordinator discarded it
+    # (D-521) or it names an individual of another species, which PACHA asks again (UC-48 E2). An
+    # answer that waits is on her computer alone, so it completes nothing until it arrives (D-370,
+    # C52 of D-1079).
     found = connection.execute(
-        "SELECT 1 FROM answer a JOIN observation o ON o.id = a.id"
+        "SELECT 1 FROM answer a"  # noqa: S608  # nosec B608  # Fixed text, no value.
+        " JOIN observation o ON o.id = a.id"
         " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
         " WHERE a.classified_by = ? AND s.sequence = ? AND a.state = ?"
-        " AND o.arrived_at IS NOT NULL AND COALESCE(a.not_counted_reason, '') != ? LIMIT 1",
+        " AND o.arrived_at IS NOT NULL"
+        f" AND {KEEPS_ITS_PLACE.format(answer='a')} LIMIT 1",
         (
             holder,
             str(sequence),
             AnswerState.CURRENT.value,
-            NotCountedReason.DISCARDED_BY_A_COORDINATOR.value,
         ),
     ).fetchone()
     return found is not None
@@ -721,8 +725,10 @@ class DiscardHandler(_ActHandler):
         )
         for answer in body.answers:
             marked = self._connection.execute(
-                "UPDATE answer SET counted = 0, not_counted_reason = ?"
-                " WHERE id = ? AND counted = 1",
+                # The species may hold an answer on an individual, and the discard still reaches
+                # it, so that it stays out once the species is Final again (UC-48 E9).
+                "UPDATE answer SET counted = 0, not_counted_reason = ?, stopped_by_species = NULL"
+                " WHERE id = ? AND (counted = 1 OR stopped_by_species = 1)",
                 (NotCountedReason.DISCARDED_BY_A_COORDINATOR.value, str(answer)),
             )
             if marked.rowcount:

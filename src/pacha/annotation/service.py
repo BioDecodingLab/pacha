@@ -14,7 +14,7 @@ import functools
 import json
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -78,7 +78,6 @@ from pacha.annotation.consensus.field_states import FieldReading, FieldStates
 from pacha.annotation.consensus.finality import finality_requirements
 from pacha.annotation.consensus.limits import ConsensusLimits
 from pacha.annotation.consensus.matching import Rectangle
-from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.taxa import RANKS, shared_group
 from pacha.annotation.consensus.validation import margin_of_error
@@ -647,6 +646,7 @@ from pacha.shared_kernel.field_reading import (
     track_goes_on,
 )
 from pacha.shared_kernel.files import OwnFile, from_column
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL, IS_HER_LATEST, STILL_ANSWERS
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
@@ -4887,7 +4887,9 @@ class Annotation:
             Each field of the result and the data it comes from:
             sequence: the sequence id.
             track_answers: her Current answers grouped by track, each with its field, kind, value,
-                doubt and behaviour spans (C112, A80, A86, A88, A102).
+                doubt and behaviour spans (C112, A80, A86, A88, A102). The individual that she
+                named on a track, or «not identifiable», stands apart in the track's individual
+                (UC-02 V15.2, A87).
             blank: true when she answered the sequence blank, with no track (UC-02 main.3).
             marked_camera_setup: false: the conceptual model keeps no camera-setup mark (UC-02
                 V8.2).
@@ -4897,13 +4899,18 @@ class Annotation:
             time_on_screen: C112.timeTaken of her answers.
             second_look_confirmed: false: no object keeps the confirmation of a warning.
         """
+        # A waiting answer supersedes nothing until it arrives, so she may hold two current answers
+        # on a field for a while, and only the latest one that she wrote reads back (D-371).
         rows = self._own.connection.execute(
-            "SELECT a.id, s.track, s.field, a.answer_kind, a.comment, a.time_taken,"
-            " a.accepted_proposal, o.number_value, f.camtrap_column FROM answer a"
+            "SELECT a.id, s.track, s.field,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " a.answer_kind, a.comment, a.time_taken,"
+            " a.accepted_proposal, o.number_value, f.camtrap_column, f.kind, s.id, a.flagged"
+            " FROM answer a"
             " JOIN observation o ON o.id = a.id"
             " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
             " LEFT JOIN observation_field f ON f.id = s.field"
             " WHERE a.classified_by = ? AND s.sequence = ? AND a.state = ? AND s.track IS NOT NULL"
+            f" AND {IS_HER_LATEST.format(answer='a', observation='o')}"
             " ORDER BY s.track, s.field",
             (str(annotator), str(sequence), AnswerState.CURRENT.value),
         ).fetchall()
@@ -4912,8 +4919,18 @@ class Annotation:
         by_track: dict[TrackId, list[FieldAnswer]] = {}
         species_of: dict[TrackId, str] = {}
         counts_of: dict[TrackId, float] = {}
+        individuals: dict[TrackId, IndividualAnswer] = {}
         for row in rows:
             track = TrackId(UUID(str(row[1])))
+            # A flag and «not visible» are answers to the field like any other, and neither says
+            # «not identifiable», so each reads back as she gave it (UC-02 V4.2).
+            on_the_field = row[11] or row[3] == AnswerKind.NOT_VISIBLE.value
+            if row[9] == FieldKind.INDIVIDUAL.value and not on_the_field:
+                named = self._individual_given(annotator, FieldOfASequenceId(UUID(str(row[10]))))
+                if named is not None:
+                    by_track.setdefault(track, [])
+                    individuals[track] = named
+                continue
             given = self._field_answers_of(row[:8])
             by_track.setdefault(track, []).extend(given)
             # The species and the count come from the fields that fill those Camtrap DP columns,
@@ -4926,7 +4943,12 @@ class Annotation:
         return SequenceAnswer(
             sequence=sequence,
             track_answers=tuple(
-                TrackAnswer(track=track, field_answers=tuple(given), behaviour_spans=())
+                TrackAnswer(
+                    track=track,
+                    field_answers=tuple(given),
+                    behaviour_spans=(),
+                    individual=individuals.get(track),
+                )
                 for track, given in by_track.items()
             ),
             # No record keeps a blank or a camera setup mark yet, so a saved answer holds
@@ -11373,31 +11395,61 @@ class Annotation:
         self._refuse_foreign_views(answer, individual_field)
         her_assignment = self._need_assignment_for(member, individual_field)
         now = self._clock.now()
-        records: list[Record] = []
-        named: IndividualId | None = None
         if answer.individual is not None:
-            named = answer.individual
-            if self._find_individual(named).get_state() in {
-                IndividualState.MERGED,
-                IndividualState.DELETED,
-            }:
-                raise IndividualMergedOrDeleted
-            if self._find_answer_on_other_track(member, named, individual_field) is not None:
+            self._find_individual_in_use(answer.individual)
+            if (
+                self._find_answer_on_other_track(member, answer.individual, individual_field)
+                is not None
+            ):
                 raise IndividualOnTwoTracks
-        elif answer.kind is IndividualAnswerKind.NEW_INDIVIDUAL:
-            # The proposed individual belongs to the animal's species, which its field settled
-            # on (Q8), and has no code until the rule makes the field Final on it (I-68).
-            proposed = Individual.create(
-                self._find_species_to_identify(track), None, None, set(), made_at=now
-            )
-            named = proposed.id
-            records.append(self._version_record(proposed, member, now))
+        # The proposed individual belongs to the animal's species, which its field became Final
+        # on (Q8).
+        named, records = self._name_individual(
+            member, answer, lambda: self._find_species_to_identify(track), now
+        )
         new_answer = individual_field.add_answer(member, answer, her_assignment, named, made_at=now)
         records.append(self._own_record(new_answer, member, now))
         self._append_on_her_tracks(member, records, creates_fields=False)
         # The animal's work that she kept goes only once the answer is on disk, as record_answer
         # drops it (UC-48 V5.2).
         self._work.drop_work(member, individual_field.id)
+
+    def _find_individual_in_use(self, individual: IndividualId) -> Individual:
+        """Read an individual that she chose, and refuse one that a merge or a deletion took.
+
+        Raises:
+            IndividualMergedOrDeleted: The individual is merged into another, or deleted (UC-48
+                E5, D-1015).
+        """
+        chosen = self._find_individual(individual)
+        if chosen.get_state() in {IndividualState.MERGED, IndividualState.DELETED}:
+            raise IndividualMergedOrDeleted
+        return chosen
+
+    def _name_individual(
+        self,
+        member: PersonId,
+        answer: IndividualAnswer,
+        species: Callable[[], SpeciesId],
+        made_at: dt.datetime,
+    ) -> tuple[IndividualId | None, list[Record]]:
+        """Give the individual that an answer names, with the record of one that it proposes.
+
+        A proposed individual has no code until the rule makes the field Final on it (I-68).
+
+        Args:
+            member: Who answers.
+            answer: Her answer.
+            species: Reads the species of the animal, which only a proposal needs.
+            made_at: The time of her act.
+
+        Returns:
+            The individual, or None for «not identifiable», and the records to write before hers.
+        """
+        if answer.kind is not IndividualAnswerKind.NEW_INDIVIDUAL:
+            return answer.individual, []
+        proposed = Individual.create(species(), None, None, set(), made_at=made_at)
+        return proposed.id, [self._version_record(proposed, member, made_at)]
 
     def record_sequence_answers(
         self,
@@ -11513,8 +11565,8 @@ class Annotation:
                 track (UC-02 V15.3, UC-02 V10.3, UC-48 E4, I-52).
             IndividualMergedOrDeleted: An individual she chose is merged into another, or deleted
                 (UC-48 E5, D-1015).
-            NotImplementedError: A track names an individual, or the answer is a blank or carries a
-                camera setup mark or a raised count, which wait for their tasks (D-1114).
+            NotImplementedError: The answer is a blank or carries a camera setup mark or a raised
+                count, which wait for their tasks (D-1114).
             NoRoomForAnswers: The computer has less than 500 MB free (UC-10 E7, D-593).
         """
         # A broken P2 or P4 raises UnknownIdentifierError for an assignment, a field of the
@@ -11531,13 +11583,14 @@ class Annotation:
             raise SequenceNoLongerInBatch(message)
         reading = self._need(self._people, "the people view").get_person(annotator)
         roles = frozenset(reading.roles_in_force)
-        if not a_assignment.asks_every_field_of(answer, roles):
+        individual_field = self._individual_field_of(a_assignment)
+        if not a_assignment.asks_every_field_of(answer, roles, individual_field):
             message = "the answer names a field that the batch no longer asks of her"
             raise FieldNoLongerAsked(message)
-        self._refuse_individuals_not_built(answer)
-        if a_assignment.leaves_asked_field_blank(answer, roles):
+        if a_assignment.leaves_asked_field_blank(answer, roles, individual_field):
             message = "a track she answers lacks an answer to a field that the batch asks"
             raise FieldWithoutAnswer(message)
+        self._refuse_individuals_she_cannot_name(annotator, answer, individual_field)
         self._refuse_parts_not_built(answer)
         self._refuse_answers_without_room()
         made_at = self._clock.now()
@@ -11545,6 +11598,9 @@ class Annotation:
         for track_answer in answer.track_answers:
             records.extend(
                 self._track_records(annotator, a_assignment, answer, track_answer, made_at)
+            )
+            records.extend(
+                self._individual_records(annotator, a_assignment, answer, track_answer, made_at)
             )
         if a_assignment.opened_at is None:
             a_assignment.open(made_at)
@@ -12929,11 +12985,11 @@ class Annotation:
         # A discarded answer counts as no answer, and a superseded one is replaced by a newer
         # answer of the same person (D-521, D-419), as the kernel's sequences_left_to reads them.
         rows = self._own.connection.execute(
-            "SELECT DISTINCT a.classified_by FROM answer a"
+            "SELECT DISTINCT a.classified_by FROM answer a"  # noqa: S608  # nosec B608  # Fixed text, no value.
             " JOIN observation o ON o.id = a.id"
             " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
             " WHERE s.sequence = ? AND s.field = ? AND a.state = ?"
-            " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)",
+            f" AND {STILL_ANSWERS.format(answer='a')}",
             (sequence, field, AnswerState.CURRENT.value),
         ).fetchall()
         return frozenset(PersonId(UUID(str(held[0]))) for held in rows)
@@ -13929,19 +13985,47 @@ class Annotation:
             for value, span in spans
         )
 
+    def _individual_given(
+        self, annotator: PersonId, field: FieldOfASequenceId
+    ) -> IndividualAnswer | None:
+        """Give her current answer on an individual field in the shape in which she gave it.
+
+        Args:
+            annotator: Whose answer to give.
+            field: The individual field of an animal.
+
+        Returns:
+            Her answer, with the views that she picked and the flanks that she marked; None once
+            it names an individual of another species, which PACHA asks again (UC-48 E2).
+        """
+        reads = IdentifyingReads(self._own.connection)
+        given = [row for row in reads.answers_on(field) if row.author == annotator]
+        if not given:
+            return None
+        hers = given[-1]
+        # An individual whose creation lost its code has no row, and her answer still opens.
+        state = None if hers.individual is None else reads.state_of(hers.individual)
+        return identifying.answer_of(hers.individual, state, hers.views, hers.flanks)
+
     def _named_by(self, annotator: PersonId, track: TrackId) -> str | None:
-        """Give the code of the individual that her current answer names on the track (A87).
+        """Give the code of the individual that her answer names on the track now (A87).
+
+        Only her latest answer gives a code. The one that it replaces may still be Current, and its
+        code would show one individual on two tracks (UC-02 V15.3). An answer on an individual of
+        another species gives none, since PACHA asks her again (UC-48 E2).
 
         A coordinator may restrict the individual's field, and a person whom the restriction
         leaves out reads no individual, although her saved answer names one (UC-02 E15.1, D-955).
         """
         row = self._own.connection.execute(
-            "SELECT i.code, d.readers FROM answer a JOIN observation o ON o.id = a.id"
+            "SELECT i.code, d.readers"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " FROM answer a JOIN observation o ON o.id = a.id"
             " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
             " JOIN observation_field d ON d.id = s.field"
             " JOIN individual i ON i.id = o.named_individual"
             " WHERE a.classified_by = ? AND s.track = ? AND a.state = ?"
-            " ORDER BY o.classification_timestamp DESC, a.id DESC LIMIT 1",
+            f" AND {STILL_ANSWERS.format(answer='a')}"
+            f" AND {IS_HER_LATEST.format(answer='a', observation='o')}",
             (str(annotator), str(track), AnswerState.CURRENT.value),
         ).fetchone()
         if row is None or row[0] is None:
@@ -14390,7 +14474,7 @@ class Annotation:
             people_values=rules.people_values,
         )
 
-    def _track_records(  # pylint: disable=too-many-arguments  # One track's act needs each part.
+    def _track_records(  # pylint: disable=too-many-arguments,too-many-locals  # One track's act needs each part.
         self,
         annotator: PersonId,
         a_assignment: BatchAssignment,
@@ -14415,12 +14499,10 @@ class Annotation:
         records: list[Record] = []
         answers: list[domain.Answer] = []
         for field, field_answers in given_by_field.items():
-            a_field = self._find_created_field(answer.sequence, field, track_answer.track)
-            if a_field is None:
-                a_field = self._need_track(answer.sequence, track_answer.track).add_field(
-                    answer.sequence, self._answer_rules(field)
-                )
-                created.append(self._field_record(a_field, annotator, made_at))
+            a_field, creation = self._field_of_her_answer(
+                annotator, answer.sequence, track_answer.track, field, made_at
+            )
+            created.extend(creation)
             new_answer = a_assignment.answer_field(
                 annotator,
                 a_field,
@@ -14443,6 +14525,136 @@ class Annotation:
             for span in self._spans_of(answer.sequence, track_answer, answers)
         )
         return [*created, *records]
+
+    def _field_of_her_answer(
+        self,
+        annotator: PersonId,
+        sequence: SequenceId,
+        track: TrackId,
+        field: ObservationFieldId,
+        made_at: dt.datetime,
+    ) -> tuple[FieldOfASequence, list[Record]]:
+        # Her first answer to a field of the track creates the field, with a record (D-1114).
+        found = self._find_created_field(sequence, field, track)
+        if found is not None:
+            return found, []
+        a_field = self._need_track(sequence, track).add_field(sequence, self._answer_rules(field))
+        return a_field, [self._field_record(a_field, annotator, made_at)]
+
+    def _individual_field_of(self, a_assignment: BatchAssignment) -> ObservationFieldId | None:
+        # An organisation has one field that asks the individual of an animal (D-286).
+        found = self._own.connection.execute(
+            "SELECT id FROM observation_field WHERE kind = ?"
+            " AND id IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 1",
+            (FieldKind.INDIVIDUAL.value, identifier_list(a_assignment.asked_fields)),
+        ).fetchone()
+        return None if found is None else ObservationFieldId(UUID(str(found[0])))
+
+    def _species_answered(self, track_answer: TrackAnswer) -> SpeciesId:
+        """Read the species that she answers on the track whose individual she answers.
+
+        Raises:
+            InvalidInputError: When she answers no species on the track, which breaks P8. The
+                screen offers individuals only once she chose the species (UC-02 V15.1).
+        """
+        for given in track_answer.field_answers:
+            found = self._own.connection.execute(
+                "SELECT s.id FROM species s JOIN field_value v ON v.id = s.id"
+                " JOIN observation_field o ON o.id = v.field"
+                " WHERE s.id = ? AND v.field = ? AND o.kind = ?",
+                (given.value, str(given.field), FieldKind.SPECIES.value),
+            ).fetchone()
+            if found is not None:
+                return SpeciesId(UUID(str(found[0])))
+        message = f"track {track_answer.track} names an individual and no species"
+        raise InvalidInputError(_ANSWER_INPUT, message)
+
+    def _refuse_individuals_she_cannot_name(
+        self,
+        annotator: PersonId,
+        answer: SequenceAnswer,
+        individual_field: ObservationFieldId | None,
+    ) -> None:
+        """Refuse a save whose individuals break a rule, before anything is written.
+
+        Args:
+            annotator: Who answers.
+            answer: Her answer to the sequence.
+            individual_field: The field that the batch asks for the individual of an animal, or
+                None when it asks none.
+
+        Raises:
+            InvalidInputError: When a track names an individual and gives its field a second answer,
+                which breaks P4, or when the individual belongs to another species than the one she
+                answers on its track, which breaks P8.
+            IndividualMergedOrDeleted: When an individual is merged or deleted (UC-48 E5).
+            IndividualOnTwoTracks: When the save, or the save beside her latest answer on a track
+                that it leaves out, gives one individual to two tracks (UC-02 V15.3, V10.3).
+        """
+        naming = [each for each in answer.track_answers if each.individual is not None]
+        # A save that names an individual answers the individual of every track that it holds, since
+        # no asked field may stay blank (UC-02 E8). A flag or «not visible» there replaces her
+        # earlier answer as another individual does.
+        answered_again = frozenset(each.track for each in answer.track_answers)
+        reads = IdentifyingReads(self._own.connection)
+        given: set[IndividualId] = set()
+        for track_answer in naming:
+            if any(each.field == individual_field for each in track_answer.field_answers):
+                # Both answers would carry one time, so chance would choose the one that stands.
+                message = f"track {track_answer.track} holds two answers on its individual"
+                raise InvalidInputError(_ANSWER_INPUT, message)
+            species = self._species_answered(track_answer)
+            assert track_answer.individual is not None  # noqa: S101  # nosec B101  # The list above chose it.
+            individual = track_answer.individual.individual
+            if individual is None:
+                continue
+            chosen = self._find_individual_in_use(individual)
+            if chosen.species != species:
+                message = f"individual {individual} belongs to another species than its track"
+                raise InvalidInputError(_ANSWER_INPUT, message)
+            on_another = reads.answer_naming_on_other_track(
+                annotator,
+                individual,
+                sequence=answer.sequence,
+                track=track_answer.track,
+                replaced=answered_again,
+            )
+            if individual in given or on_another is not None:
+                raise IndividualOnTwoTracks
+            given.add(individual)
+
+    def _individual_records(  # pylint: disable=too-many-arguments  # One track's act needs each part.
+        self,
+        annotator: PersonId,
+        a_assignment: BatchAssignment,
+        answer: SequenceAnswer,
+        track_answer: TrackAnswer,
+        made_at: dt.datetime,
+    ) -> list[Record]:
+        """Make the records of her answer on the individual of one track (UC-02 V15.2).
+
+        Her answer is a vote like an expert's, and it waits while the species field of the animal
+        is Open (D-286, UC-48 E9). The individual that she proposes belongs to the species that
+        she answers on the same track (Q30).
+        """
+        individual, field = track_answer.individual, self._individual_field_of(a_assignment)
+        if individual is None or field is None:
+            return []
+        a_field, records = self._field_of_her_answer(
+            annotator, answer.sequence, track_answer.track, field, made_at
+        )
+        self._refuse_foreign_views(individual, a_field)
+        named, proposed = self._name_individual(
+            annotator, individual, lambda: self._species_answered(track_answer), made_at
+        )
+        records.extend(proposed)
+        new_answer = replace(
+            a_field.add_answer(annotator, individual, a_assignment.id, named, made_at=made_at),
+            comment=answer.comment,
+            time_taken=answer.time_on_screen,
+        )
+        records.append(self._own_record(new_answer, annotator, made_at))
+        return records
 
     def _find_created_field(
         self, sequence: SequenceId, field: ObservationFieldId, track: TrackId
@@ -14684,15 +14896,6 @@ class Annotation:
             superseded_record=RecordId(a_assignment.id),
             body=a_assignment.change_body(),
         )
-
-    def _refuse_individuals_not_built(self, answer: SequenceAnswer) -> None:
-        # No code writes an answer on an individual from her batch yet (UC-02 V15.2, D-1114), and
-        # a save without it would lose her answer silently. The refusal comes before the check of
-        # the fields left blank, because that check reads her field answers alone and would tell
-        # her that the individual she named is missing.
-        if any(given.individual is not None for given in answer.track_answers):
-            message = "an answer on an individual waits for the task that records it"
-            raise NotImplementedError(message)
 
     def _refuse_parts_not_built(self, answer: SequenceAnswer) -> None:
         # A blank, a camera setup mark and a raised count come with the boxes and tracks of a later
@@ -16441,11 +16644,11 @@ class Annotation:
             (*each, state is FieldState.FINAL)
             for row, state in rows
             for each in connection.execute(
-                "SELECT a.classified_by, a.flagged, a.locked, m.id IS NOT NULL FROM answer a"
+                "SELECT a.classified_by, a.flagged,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+                " a.locked, m.id IS NOT NULL FROM answer a"
                 " JOIN observation o ON o.id = a.id"
                 " LEFT JOIN assignment m ON m.id = a.assignment AND m.state IN (?, ?)"
-                " WHERE o.field_of_a_sequence = ?"
-                " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)",
+                f" WHERE o.field_of_a_sequence = ? AND {STILL_ANSWERS.format(answer='a')}",
                 (*working, row),
             )
         ]
@@ -16953,7 +17156,7 @@ class Annotation:
     def _find_counted_answers_in_role(
         self, person: PersonId, role: Role
     ) -> frozenset[ObservationId]:
-        """Read the answers that the person gave in the role and that still count.
+        """Read the answers that she gave in the role and that count or wait for a species.
 
         Steps that call it: exclude_person_answers 2. A discard names its answers by identifier
         and reads nothing else of them, so this reads no more than the identifiers, where
@@ -16964,11 +17167,13 @@ class Annotation:
             role: The role she gave them in, which each answer keeps as its author's role.
 
         Returns:
-            The identifiers of her counted answers in that role, deleted ones left out.
+            The identifiers of those answers, deleted ones left out.
         """
         rows = self._own.connection.execute(
-            "SELECT a.id FROM answer a WHERE a.classified_by = ? AND a.author_role = ?"
-            " AND a.counted = 1 AND a.id NOT IN (SELECT removed FROM removal_record)",
+            "SELECT a.id FROM answer a"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " WHERE a.classified_by = ? AND a.author_role = ?"
+            f" AND {COUNTS_ONCE_FINAL.format(answer='a')}"
+            " AND a.id NOT IN (SELECT removed FROM removal_record)",
             (str(person), role.value),
         ).fetchall()
         return frozenset(ObservationId(UUID(str(row[0]))) for row in rows)
@@ -19354,20 +19559,18 @@ _BOXES_SEEN_BY: Final = (
 # merge absorbed into it, however many merges deep (UC-49 V1, D-1015).
 _COUNTING_ANSWERS: Final = (
     HELD_BY_MERGES  # noqa: S608  # nosec B608  # The joined parts are module constants.
-    + " SELECT COUNT(*)"  # noqa: S608  # nosec B608  # The joined parts are module constants.
+    + " SELECT COUNT(*)"  # nosec B608  # The joined parts are module constants.
     " FROM observation o JOIN answer a ON a.id = o.id"
     " WHERE o.named_individual IN (SELECT id FROM held) AND a.counted = 1"
-    f" AND NOT {NAMES_ANOTHER_SPECIES}"
 )
 # The animals that the counting answers name the individual on. Nobody is asked the fields of a
 # track that a join or a give ended, so its answers make no appearance (UC-02 V7.4).
 _ANSWERED_APPEARANCES: Final = (
     HELD_BY_MERGES  # noqa: S608  # nosec B608  # The joined parts are module constants.
-    + " SELECT o.sequence, f.track"  # noqa: S608  # nosec B608  # The joined parts are constants.
+    + " SELECT o.sequence, f.track"  # nosec B608  # The joined parts are constants.
     " FROM observation o JOIN answer a ON a.id = o.id"
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
     " WHERE o.named_individual IN (SELECT id FROM held) AND a.counted = 1"
-    f" AND NOT {NAMES_ANOTHER_SPECIES}"
     " AND f.track NOT IN (SELECT removed FROM removal_record)"
 )
 

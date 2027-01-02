@@ -2,7 +2,8 @@
 
 The world is the expert's review batch of tests/support/identification_queries.py. Other people's
 answers arrive as the rows that their records give, and the expert's own answers go through the
-service and land as they would arrive. Flows main, V5, V6, E1, E4 and E5 run here. Flow E3 runs as
+service and land as they would arrive. Flows main, V5, V6, E1, E4 and E5 run here, and
+``uc_48_species`` adds the steps of V1, V2, V3, E2 and E9. Flow E3 runs as
 far as the annotators' answers, and flow V7 as far as the coordinators' first screen.
 ``_WAITING`` names what each of the other flows waits for.
 
@@ -25,6 +26,7 @@ from pacha.shared_kernel.dtos import (
     Doubt,
     IndividualAnswer,
     IndividualOutcome,
+    IndividualSummary,
     MessageDraft,
     UnsavedWork,
 )
@@ -42,39 +44,39 @@ from pacha.shared_kernel.identifiers import (
     IndividualId,
     MediaId,
     PersonId,
+    SpeciesId,
     TrackId,
 )
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
 from tests.support.annotation import PartitionWorld
 from tests.support.catalogue import RIVAL_EXPERT
+from tests.support.exchange_world import World
 from tests.support.identification import left_and_right, marked_in_turn
 from tests.support.identification_queries import IdentifyingScene
-from tests.support.scenario_worlds import unknown_step
+from tests.support.scenario_worlds import ShellBeside, unknown_step
 
-_BOUND: Final = frozenset({"main", "V5", "V6", "V7", "E1", "E3", "E4", "E5"})
-_NO_NOTICE: Final = "a Desktop shell reaction that sends the notice, which no task built"
+_BOUND: Final = frozenset(
+    {"main", "V1", "V2", "V3", "V5", "V6", "V7", "E1", "E2", "E3", "E4", "E5", "E9"}
+)
 _WAITING: Final = {
-    "V1": "its steps, which no task wrote yet",
-    "V2": "its steps, which no task wrote yet",
-    "V3": "its steps, which no task wrote yet",
-    "E2": _NO_NOTICE,
-    "E9": _NO_NOTICE,
-    "E10": _NO_NOTICE,
+    "E10": "the binding of its steps on the notice of a time limit and on the list of late acts",
 }
 _Handler = Callable[["IdentifyingFlows", Step, re.Match[str]], bool | None]
 _STEPS: Final[dict[Keyword, list[tuple[re.Pattern[str], _Handler]]]] = {
     keyword: [] for keyword in Keyword
 }
-_NAME: Final = r"(?P<name>[\w ]+?)"
-_CODE: Final = r"«(?P<code>[^»]+)»"
+NAMED: Final = r"(?P<name>[\w ]+?)"
+CODED: Final = r"«(?P<code>[^»]+)»"
 _FILLER: Final = "Oso de relleno {}"
-_FIRST: Final = "Oso andino 1"
+FIRST_BEAR: Final = "Oso andino 1"
 _SECOND: Final = "Oso andino 2"
 _ANIMALS: Final = 12
 """How many animals the review batch of flow V5 holds."""
 
 
-def _step(keyword: Keyword, pattern: str) -> Callable[[_Handler], _Handler]:
+def bind(keyword: Keyword, pattern: str) -> Callable[[_Handler], _Handler]:
+    """Register a function for the steps of a keyword whose whole text matches a pattern."""
+
     def register(handler: _Handler) -> _Handler:
         _STEPS[keyword].append((re.compile(pattern), handler))
         return handler
@@ -95,6 +97,10 @@ class IdentifyingFlows:  # pylint: disable=too-many-instance-attributes  # One s
         refused: The refusal that the last answer met, if it met one.
         rows: The rows of the animals of flow V5, in the order of the batch.
         seeded: The rows of the other people's answers as the Given steps left them.
+        shell: The Desktop shell of flows E2 and E9, which lists the notices.
+        exchange: The shared folder of flow V1, through which another expert's answer arrives.
+        species: The species that the steps named, by name.
+        catalogue: The bears of the catalogue as the Given steps of flow E9 left them.
     """
 
     scene: IdentifyingScene
@@ -105,6 +111,10 @@ class IdentifyingFlows:  # pylint: disable=too-many-instance-attributes  # One s
     refused: Exception | None = None
     rows: list[FieldOfASequenceId] = field(default_factory=list)
     seeded: list[tuple[object, ...]] = field(default_factory=list)
+    shell: ShellBeside | None = None
+    exchange: World | None = None
+    species: dict[str, SpeciesId] = field(default_factory=dict)
+    catalogue: list[IndividualSummary] = field(default_factory=list)
 
     @classmethod
     def on(cls, world: PartitionWorld) -> Self:
@@ -274,7 +284,7 @@ class IdentifyingFlows:  # pylint: disable=too-many-instance-attributes  # One s
         self.codes[_SECOND] = catalogue.individual(
             catalogue.draft(_SECOND, photos=left_and_right(), characteristics=marks)
         )
-        for code in (_FIRST, "Oso andino 3"):
+        for code in (FIRST_BEAR, "Oso andino 3"):
             self.code_of(code)
         self.scene.sighted(self.codes[_SECOND], here=True, days=5)
         self.scene.sighted(self.codes["Oso andino 3"], here=False, days=10)
@@ -322,7 +332,7 @@ class IdentifyingFlows:  # pylint: disable=too-many-instance-attributes  # One s
 # --- Flow main
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
     r"the Andean bear is on the organisation's list of species identified individually and on"
     r" its sensitive list, as vulnerable on the IUCN list",
@@ -334,7 +344,7 @@ def _species_listed(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -
     )
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
     r"an individual field of a sensitive species needs a lead of 4.18 points to become Final",
 )
@@ -345,16 +355,16 @@ def _lead_asked(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> No
     )
 
 
-@_step(Keyword.GIVEN, r"an Andean bear filmed at station EST07 has its species field Final")
+@bind(Keyword.GIVEN, r"an Andean bear filmed at station EST0[79] has its species field Final")
 def _species_final(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step, found
     assert flows.world.rows("SELECT 1 FROM field_of_a_sequence WHERE state = 'Final'")
     flows.make_bears()  # The station's catalogue and the photos.
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
-    rf"{_NAME}, an annotator, answered {_CODE} on its individual, and"
+    rf"{NAMED}, an annotator, answered {CODED} on its individual, and"
     rf" (?P<other>[\w ]+), an annotator, answered «(?P<second>[^»]+)»",
 )
 def _annotators_answered(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
@@ -364,22 +374,22 @@ def _annotators_answered(flows: IdentifyingFlows, step: Step, found: re.Match[st
     flows.seeded = flows.answer_rows()
 
 
-@_step(Keyword.GIVEN, rf"the bear is the next animal of the review batch of {_NAME}, an expert")
+@bind(Keyword.GIVEN, rf"the bear is the next animal of the review batch of {NAMED}, an expert")
 def _next_animal_of_the_batch(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.holder_of(found["name"])
 
 
-@_step(
+@bind(
     Keyword.WHEN,
-    rf"{_NAME} asks for the next animal whose individual waits for an expert",
+    rf"{NAMED} asks for the next animal whose individual waits for an expert",
 )
 def _asks_for_the_next(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.next = flows.world.service.get_next_animal_to_identify(flows.holder_of(found["name"]))
 
 
-@_step(
+@bind(
     Keyword.THEN,
     r"PACHA shows the bear's five photos, each flank marked, beside the catalogue's bears with"
     r" their reference photos and characteristics, those seen at EST07 first",
@@ -397,7 +407,7 @@ def _shows_the_bear_and_the_candidates(
         len(animal.views) == 5
         and {view.flank for view in animal.views} == {Flank.LEFT, Flank.RIGHT}
         and tuple(listed) == animal.candidates
-        and [each.code for each in listed] == [_SECOND, "Oso andino 3", _FIRST]
+        and [each.code for each in listed] == [_SECOND, "Oso andino 3", FIRST_BEAR]
         and listed[0].seen_at_this_station
         and all(each.reference_photos for each in listed)
         and [bool(each.characteristics) for each in listed] == [True, False, False]
@@ -405,7 +415,7 @@ def _shows_the_bear_and_the_candidates(
     )
 
 
-@_step(Keyword.THEN, r"PACHA hides the earlier answers")
+@bind(Keyword.THEN, r"PACHA hides the earlier answers")
 def _hides_the_answers(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
     animal = flows.world.service.get_next_animal_to_identify(flows.expert)
@@ -416,30 +426,33 @@ def _hides_the_answers(flows: IdentifyingFlows, step: Step, found: re.Match[str]
     return set(type(animal).model_fields) == {"animal", "field", "views", "candidates"}
 
 
-@_step(Keyword.WHEN, rf"{_NAME} compares the marks on the chest and chooses {_CODE}")
+@bind(Keyword.WHEN, rf"{NAMED} compares the marks on the chest and chooses {CODED}")
 def _chooses(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.holder_of(found["name"])
     flows.answer(flows.current_track(), found["code"])
 
 
-@_step(Keyword.THEN, rf"PACHA shows the answer of {_NAME} saved")
+@bind(Keyword.THEN, rf"PACHA shows the answer of {NAMED} saved")
 def _shows_her_answer(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
     outcome = flows.outcome()
-    return outcome.answer.individual in flows.codes.values()
+    return (
+        outcome.answer.kind is IndividualAnswerKind.NOT_IDENTIFIABLE
+        or outcome.answer.individual in flows.codes.values()
+    )
 
 
-@_step(Keyword.THEN, r"PACHA then shows the answers of (?P<first>[\w ]+) and (?P<second>[\w ]+)")
+@bind(Keyword.THEN, r"PACHA then shows the answers of (?P<first>[\w ]+) and (?P<second>[\w ]+)")
 def _shows_the_earlier_answers(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step
     outcome = flows.outcome()
     return [each.author for each in outcome.earlier_answers] == [found["first"], found["second"]]
 
 
-@_step(
+@bind(
     Keyword.THEN,
-    rf"{_CODE} holds (?P<total>[\d.]+) points, the (?P<hers>[\d.]+) of {_NAME} and the"
+    rf"{CODED} holds (?P<total>[\d.]+) points, the (?P<hers>[\d.]+) of {NAMED} and the"
     r" (?P<annotator>[\d.]+) of (?P<author>[\w ]+), against the (?P<against>[\d.]+) of [\w ]+",
 )
 def _holds_points(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
@@ -456,7 +469,7 @@ def _holds_points(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> 
     )
 
 
-@_step(
+@bind(
     Keyword.THEN,
     r"the lead of (?P<lead>[\d.]+) points keeps the individual field Open, one more annotator's"
     r" «[^»]+» being enough to make it Final",
@@ -473,8 +486,8 @@ def _lead_keeps_it_open(flows: IdentifyingFlows, step: Step, found: re.Match[str
     )
 
 
-@_step(Keyword.THEN, r"the answers of (?P<first>[\w ]+) and (?P<second>[\w ]+) do not change")
-def _their_answers_stay(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
+@bind(Keyword.THEN, r"the answers of (?P<first>[\w ]+) and (?P<second>[\w ]+) do not change")
+def their_answers_stay(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
     flows.outcome()
     return flows.answer_rows() == flows.seeded
@@ -483,7 +496,7 @@ def _their_answers_stay(flows: IdentifyingFlows, step: Step, found: re.Match[str
 # --- Flow E1
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
     r"a coordinator added the tigrillo to the species identified individually last week",
 )
@@ -492,19 +505,19 @@ def _tigrillo_listed(flows: IdentifyingFlows, step: Step, found: re.Match[str]) 
     assert flows.world.rows("SELECT 1 FROM species WHERE identified_individually = 1")
 
 
-@_step(Keyword.GIVEN, r"the catalogue holds no tigrillo")
+@bind(Keyword.GIVEN, r"the catalogue holds no tigrillo")
 def _no_tigrillo(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step, found
     assert not flows.world.rows("SELECT 1 FROM individual")
 
 
-@_step(Keyword.WHEN, rf"{_NAME}, an expert, opens the first tigrillo of the review batch")
+@bind(Keyword.WHEN, rf"{NAMED}, an expert, opens the first tigrillo of the review batch")
 def _opens_the_tigrillo(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.next = flows.world.service.get_next_animal_to_identify(flows.holder_of(found["name"]))
 
 
-@_step(Keyword.THEN, r"PACHA shows the tigrillo without candidates")
+@bind(Keyword.THEN, r"PACHA shows the tigrillo without candidates")
 def _no_candidates(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
     animal = flows.next
@@ -513,7 +526,7 @@ def _no_candidates(flows: IdentifyingFlows, step: Step, found: re.Match[str]) ->
     return listed == [] and animal.candidates == ()
 
 
-@_step(Keyword.THEN, rf"{_NAME} can answer only a new individual or not identifiable")
+@bind(Keyword.THEN, rf"{NAMED} can answer only a new individual or not identifiable")
 def _only_new_or_unknown(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
     animal = flows.next
@@ -521,7 +534,7 @@ def _only_new_or_unknown(flows: IdentifyingFlows, step: Step, found: re.Match[st
     return flows.world.service.list_candidate_individuals(flows.expert, animal.animal, set()) == []
 
 
-@_step(Keyword.WHEN, rf"{_NAME} proposes a new individual")
+@bind(Keyword.WHEN, rf"{NAMED} proposes a new individual")
 def _proposes(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step, found
     flows.world.service.record_individual_answer(
@@ -537,8 +550,8 @@ def _proposes(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None
     flows.scene.land()
 
 
-@_step(Keyword.THEN, r"PACHA shows the proposal saved")
-def _shows_the_proposal(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
+@bind(Keyword.THEN, r"PACHA shows the proposal saved")
+def shows_the_proposal(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
     answer = flows.outcome().answer
     return answer.kind is IndividualAnswerKind.NEW_INDIVIDUAL and answer.views == set(
@@ -549,13 +562,13 @@ def _shows_the_proposal(flows: IdentifyingFlows, step: Step, found: re.Match[str
 # --- Flow E4
 
 
-@_step(Keyword.GIVEN, r"a clip at EST03 shows two bears walking together, each on its own track")
+@bind(Keyword.GIVEN, r"a clip at EST03 shows two bears walking together, each on its own track")
 def _two_bears(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step, found
     flows.scene.wait_for_the_second_animal()
 
 
-@_step(Keyword.GIVEN, rf"{_NAME}, an expert, gave {_CODE} to the first bear's track")
+@bind(Keyword.GIVEN, rf"{NAMED}, an expert, gave {CODED} to the first bear's track")
 def _gave_to_the_first(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.holder_of(found["name"])
@@ -565,14 +578,14 @@ def _gave_to_the_first(flows: IdentifyingFlows, step: Step, found: re.Match[str]
     flows.cast("Ana", _SECOND)
 
 
-@_step(Keyword.WHEN, rf"{_NAME} gives {_CODE} to the second bear's track")
+@bind(Keyword.WHEN, rf"{NAMED} gives {CODED} to the second bear's track")
 def _gives_to_the_second(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.holder_of(found["name"])
     flows.answer(flows.scene.scene.second_track, found["code"], expect=IndividualOnTwoTracks)
 
 
-@_step(
+@bind(
     Keyword.THEN,
     r"PACHA refuses and names the first track, since one individual cannot be on two tracks of a"
     r" sequence",
@@ -581,14 +594,14 @@ def _names_the_first_track(flows: IdentifyingFlows, step: Step, found: re.Match[
     del step, found
     scene = flows.scene.scene
     named = flows.world.service.get_track_answered_with_individual(
-        flows.expert, scene.second_track, flows.codes[_FIRST]
+        flows.expert, scene.second_track, flows.codes[FIRST_BEAR]
     )
     return isinstance(flows.refused, IndividualOnTwoTracks) and named == scene.track
 
 
-@_step(
+@bind(
     Keyword.THEN,
-    rf"PACHA checks only the answers of {_NAME} and shows none of the earlier answers",
+    rf"PACHA checks only the answers of {NAMED} and shows none of the earlier answers",
 )
 def _checks_only_hers(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
@@ -601,14 +614,14 @@ def _checks_only_hers(flows: IdentifyingFlows, step: Step, found: re.Match[str])
     return by_another is None
 
 
-@_step(Keyword.WHEN, rf"{_NAME} chooses {_CODE} for the second bear")
+@bind(Keyword.WHEN, rf"{NAMED} chooses {CODED} for the second bear")
 def _chooses_for_the_second(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.holder_of(found["name"])
     flows.answer(flows.scene.scene.second_track, found["code"])
 
 
-@_step(Keyword.THEN, r"PACHA shows the answer saved")
+@bind(Keyword.THEN, r"PACHA shows the answer saved")
 def _shows_the_saved_answer(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
     track = flows.scene.scene.second_track
@@ -618,9 +631,9 @@ def _shows_the_saved_answer(flows: IdentifyingFlows, step: Step, found: re.Match
 # --- Flow E5
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
-    rf"{_NAME}, an expert, merged «(?P<absorbed>[^»]+)» into «(?P<kept>[^»]+)» a minute ago"
+    rf"{NAMED}, an expert, merged «(?P<absorbed>[^»]+)» into «(?P<kept>[^»]+)» a minute ago"
     r" \(UC-49 V1\)",
 )
 def _merged(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
@@ -632,14 +645,14 @@ def _merged(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     flows.scene.land()
 
 
-@_step(Keyword.WHEN, rf"{_NAME}, an expert, chooses {_CODE}")
+@bind(Keyword.WHEN, rf"{NAMED}, an expert, chooses {CODED}")
 def _chooses_a_merged_one(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.holder_of(found["name"])
     flows.answer(flows.scene.scene.track, found["code"], expect=IndividualMergedOrDeleted)
 
 
-@_step(Keyword.THEN, rf"PACHA shows that {_CODE} is now «(?P<kept>[^»]+)»")
+@bind(Keyword.THEN, rf"PACHA shows that {CODED} is now «(?P<kept>[^»]+)»")
 def _shows_it_merged(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step
     status = flows.world.service.get_individual_status(flows.expert, flows.codes[found["code"]])
@@ -650,16 +663,16 @@ def _shows_it_merged(flows: IdentifyingFlows, step: Step, found: re.Match[str]) 
     )
 
 
-@_step(Keyword.THEN, rf"{_NAME} can choose {_CODE}")
+@bind(Keyword.THEN, rf"{NAMED} can choose {CODED}")
 def _can_choose(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step
     status = flows.world.service.get_individual_status(flows.expert, flows.codes[found["code"]])
     return status.state is IndividualState.CONFIRMED and status.merged_into is None
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
-    rf"{_NAME} deleted {_CODE}, created by mistake and with no sighting, a minute ago \(UC-49\)",
+    rf"{NAMED} deleted {CODED}, created by mistake and with no sighting, a minute ago \(UC-49\)",
 )
 def _deleted(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
@@ -667,7 +680,7 @@ def _deleted(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     flows.scene.land()
 
 
-@_step(Keyword.WHEN, rf"{_NAME} chooses {_CODE} on another bear")
+@bind(Keyword.WHEN, rf"{NAMED} chooses {CODED} on another bear")
 def _chooses_a_deleted_one(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.holder_of(found["name"])
@@ -675,7 +688,7 @@ def _chooses_a_deleted_one(flows: IdentifyingFlows, step: Step, found: re.Match[
     flows.answer(flows.scene.scene.second_track, found["code"], expect=IndividualMergedOrDeleted)
 
 
-@_step(Keyword.THEN, rf"PACHA shows {_CODE} as deleted")
+@bind(Keyword.THEN, rf"PACHA shows {CODED} as deleted")
 def _shows_it_deleted(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step
     status = flows.world.service.get_individual_status(flows.expert, flows.codes[found["code"]])
@@ -684,29 +697,29 @@ def _shows_it_deleted(flows: IdentifyingFlows, step: Step, found: re.Match[str])
     )
 
 
-@_step(Keyword.WHEN, rf"{_NAME} chooses {_CODE} instead")
+@bind(Keyword.WHEN, rf"{NAMED} chooses {CODED} instead")
 def _chooses_instead(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.holder_of(found["name"])
     flows.answer(flows.scene.scene.second_track, found["code"])
 
 
-@_step(Keyword.THEN, rf"no answer names {_CODE}")
+@bind(Keyword.THEN, rf"no answer names {CODED}")
 def _no_answer_names_it(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step
     track = flows.scene.scene.second_track
     named = flows.world.rows(
         "SELECT 1 FROM observation WHERE named_individual = ?", str(flows.codes[found["code"]])
     )
-    return not named and flows.outcome(track).answer.individual == flows.codes[_FIRST]
+    return not named and flows.outcome(track).answer.individual == flows.codes[FIRST_BEAR]
 
 
 # --- Flow E3
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
-    rf"{_NAME} and (?P<second>[\w ]+) are the only active experts",
+    rf"{NAMED} and (?P<second>[\w ]+) are the only active experts",
 )
 def _two_experts(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
@@ -714,35 +727,33 @@ def _two_experts(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> N
     flows.people[found["second"]] = flows.scene.person(found["second"], Role.EXPERT)
 
 
-@_step(Keyword.GIVEN, rf"{_NAME} compares the bear filmed at EST07 with the catalogue")
+@bind(Keyword.GIVEN, rf"{NAMED} compares the bear filmed at EST07 with the catalogue")
 def _compares(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.make_bears()
     flows.next = flows.world.service.get_next_animal_to_identify(flows.holder_of(found["name"]))
 
 
-@_step(
+@bind(
     Keyword.WHEN,
     r"[\w ]+ and two annotators, [\w ]+ and [\w ]+, agree on «[^»]+», and the individual field"
     r" becomes Final",
 )
 def _others_make_it_final(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del flows, found
-    # The step's row asks the annotators' answers of record_sequence_answers, which refuses an
-    # individual until its task. Later steps wait for a notice and for the coordinators' list too.
+    # The Desktop shell already lists the notice that a later step reads, but not the field.
     pytest.skip(
-        f"{PENDING} UC-48 flow {step.flow} waits for the task A-INDIVIDUAL-RULE, which records the"
-        f" individual that an annotator names in her batch, then for {_NO_NOTICE},"
-        " and for the task that binds the coordinators' list"
+        f"{PENDING} UC-48 flow {step.flow} waits for the binding of its steps on the notice of a"
+        " reopened field, and for the task that binds the coordinators' list"
     )
 
 
 # --- Flow V5
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
-    rf"the review batch of {_NAME}, an expert, holds {_ANIMALS} animals",
+    rf"the review batch of {NAMED}, an expert, holds {_ANIMALS} animals",
 )
 def _batch_of_twelve(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
@@ -750,9 +761,9 @@ def _batch_of_twelve(flows: IdentifyingFlows, step: Step, found: re.Match[str]) 
     flows.hold_twelve()
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
-    rf"{_NAME} has chosen {_CODE} for the bear filmed at EST13, the 3rd animal, without saving",
+    rf"{NAMED} has chosen {CODED} for the bear filmed at EST13, the 3rd animal, without saving",
 )
 def _chose_the_third(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
@@ -761,7 +772,7 @@ def _chose_the_third(flows: IdentifyingFlows, step: Step, found: re.Match[str]) 
     flows.answer_until(flows.rows[2], count=2)
 
 
-@_step(Keyword.WHEN, rf"{_NAME} sets the bear aside and asks for the next animal")
+@bind(Keyword.WHEN, rf"{NAMED} sets the bear aside and asks for the next animal")
 def _sets_aside(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step, found
     service = flows.world.service
@@ -776,9 +787,9 @@ def _sets_aside(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> No
     flows.next = service.get_next_animal_to_identify(flows.expert)
 
 
-@_step(
+@bind(
     Keyword.THEN,
-    rf"PACHA keeps the unsaved choice of {_CODE} on the computer of {_NAME}",
+    rf"PACHA keeps the unsaved choice of {CODED} on the computer of {NAMED}",
 )
 def _keeps_the_choice(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step
@@ -787,7 +798,7 @@ def _keeps_the_choice(flows: IdentifyingFlows, step: Step, found: re.Match[str])
     ] == [(flows.expert, flows.rows[2], str(flows.codes[found["code"]]))]
 
 
-@_step(Keyword.THEN, rf"PACHA saves no answer of {_NAME} on the bear")
+@bind(Keyword.THEN, rf"PACHA saves no answer of {NAMED} on the bear")
 def _saves_no_answer(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
     return not flows.world.rows(
@@ -798,7 +809,7 @@ def _saves_no_answer(flows: IdentifyingFlows, step: Step, found: re.Match[str]) 
     )
 
 
-@_step(Keyword.THEN, r"PACHA shows the views of the 4th animal")
+@bind(Keyword.THEN, r"PACHA shows the views of the 4th animal")
 def _shows_the_fourth(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
     animal = flows.next
@@ -809,14 +820,14 @@ def _shows_the_fourth(flows: IdentifyingFlows, step: Step, found: re.Match[str])
     return animal.field == flows.rows[3] and len(animal.views) == 1
 
 
-@_step(Keyword.WHEN, rf"{_NAME} finishes the {_ANIMALS}th animal")
+@bind(Keyword.WHEN, rf"{NAMED} finishes the {_ANIMALS}th animal")
 def _finishes(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step, found
     flows.answer_until(flows.rows[2])
     flows.next = None
 
 
-@_step(Keyword.THEN, rf"the bear comes back with {_CODE} still chosen and unsaved")
+@bind(Keyword.THEN, rf"the bear comes back with {CODED} still chosen and unsaved")
 def _comes_back(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step
     animal = flows.world.service.get_next_animal_to_identify(flows.expert)
@@ -831,16 +842,16 @@ def _comes_back(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bo
 # --- Flow V6
 
 
-@_step(Keyword.GIVEN, rf"{_NAME}, an expert, answered {_CODE}")
+@bind(Keyword.GIVEN, rf"{NAMED}, an expert, answered {CODED}")
 def _answered(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.holder_of(found["name"])
     flows.answer(flows.scene.scene.track, found["code"])
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
-    rf"PACHA has shown the earlier answers: {_CODE} by (?P<first>[\w ]+) and"
+    rf"PACHA has shown the earlier answers: {CODED} by (?P<first>[\w ]+) and"
     r" «(?P<other>[^»]+)» by (?P<second>[\w ]+), with a comment on a mark on the chest",
 )
 def _shown_the_earlier_answers(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
@@ -849,15 +860,15 @@ def _shown_the_earlier_answers(flows: IdentifyingFlows, step: Step, found: re.Ma
     flows.cast(found["second"], found["other"], comment="a mark on the chest")
 
 
-@_step(Keyword.WHEN, rf"{_NAME} asks to change the answer to {_CODE}")
+@bind(Keyword.WHEN, rf"{NAMED} asks to change the answer to {CODED}")
 def _asks_to_change(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step, found
     flows.world.service.get_answer_lock(flows.expert, flows.scene.scene.review.field)
 
 
-@_step(
+@bind(
     Keyword.THEN,
-    rf"PACHA says that the answer is locked, since {_NAME} has seen the earlier answers and a"
+    rf"PACHA says that the answer is locked, since {NAMED} has seen the earlier answers and a"
     r" changed answer could copy them",
 )
 def _says_locked(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
@@ -866,7 +877,7 @@ def _says_locked(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> b
     return lock.locked
 
 
-@_step(
+@bind(
     Keyword.THEN,
     r"PACHA offers to add a comment or to escalate the bear to another expert",
 )
@@ -878,9 +889,9 @@ def _offers_comment_or_escalation(
     return lock.may_add_comment and lock.may_escalate
 
 
-@_step(
+@bind(
     Keyword.WHEN,
-    rf"{_NAME} adds the comment that the chest mark may be the one [\w ]+ saw",
+    rf"{NAMED} adds the comment that the chest mark may be the one [\w ]+ saw",
 )
 def _adds_a_comment(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step, found
@@ -899,22 +910,22 @@ def _adds_a_comment(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -
     flows.scene.land()
 
 
-@_step(Keyword.THEN, rf"the answer of {_NAME} stays {_CODE}, counted as before")
+@bind(Keyword.THEN, rf"the answer of {NAMED} stays {CODED}, counted as before")
 def _stays_counted(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step, found
     outcome = flows.outcome()
     leading = outcome.standing.options[0]
     expert, annotator = (points_of(each) / MILLIONTHS for each in (0.97, 0.80))
     return (
-        outcome.answer.individual == flows.codes[_FIRST]
-        and leading.option.individual == flows.codes[_FIRST]
+        outcome.answer.individual == flows.codes[FIRST_BEAR]
+        and leading.option.individual == flows.codes[FIRST_BEAR]
         and round(leading.points, 2) == round(expert + annotator, 2)
     )
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
-    rf"{_NAME}, a coordinator, has set (?P<other>[\w ]+) inactive for three months \(UC-36\)",
+    rf"{NAMED}, a coordinator, has set (?P<other>[\w ]+) inactive for three months \(UC-36\)",
 )
 def _expert_set_inactive(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
@@ -922,9 +933,9 @@ def _expert_set_inactive(flows: IdentifyingFlows, step: Step, found: re.Match[st
     flows.world.people.give(inactive, Role.EXPERT, status=PersonStatus.INACTIVE)
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
-    rf"{_NAME} is the organisation's only active expert, and no specialist was named on the"
+    rf"{NAMED} is the organisation's only active expert, and no specialist was named on the"
     r" review batch",
 )
 def _only_active_expert(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
@@ -932,9 +943,9 @@ def _only_active_expert(flows: IdentifyingFlows, step: Step, found: re.Match[str
     flows.holder_of(found["name"])
 
 
-@_step(
+@bind(
     Keyword.GIVEN,
-    rf"{_NAME} cannot choose between {_CODE} and «(?P<second>[^»]+)» for the bear filmed at EST13",
+    rf"{NAMED} cannot choose between {CODED} and «(?P<second>[^»]+)» for the bear filmed at EST13",
 )
 def _cannot_choose(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
@@ -945,7 +956,7 @@ def _cannot_choose(flows: IdentifyingFlows, step: Step, found: re.Match[str]) ->
     flows.seeded = flows.answer_rows()
 
 
-@_step(Keyword.WHEN, rf"{_NAME} passes the bear to nobody")
+@bind(Keyword.WHEN, rf"{NAMED} passes the bear to nobody")
 def _passes_to_nobody(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> None:
     del step
     flows.world.service.escalate_fields(
@@ -957,21 +968,21 @@ def _passes_to_nobody(flows: IdentifyingFlows, step: Step, found: re.Match[str])
     flows.scene.land()
 
 
-@_step(Keyword.THEN, rf"PACHA records no answer of {_NAME}")
+@bind(Keyword.THEN, rf"PACHA records no answer of {NAMED}")
 def _no_answer_of(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step
     hers = str(flows.holder_of(found["name"]))
     return not flows.world.rows("SELECT 1 FROM answer WHERE classified_by = ?", hers)
 
 
-@_step(Keyword.THEN, rf"PACHA does not offer the bear again in the batches of {_NAME}")
+@bind(Keyword.THEN, rf"PACHA does not offer the bear again in the batches of {NAMED}")
 def _not_offered_again(flows: IdentifyingFlows, step: Step, found: re.Match[str]) -> bool:
     del step
     offered = flows.world.service.get_next_animal_to_identify(flows.holder_of(found["name"]))
     return offered is None
 
 
-@_step(
+@bind(
     Keyword.THEN,
     r"PACHA lists the bear on the coordinators' first screen under «necesita otro experto o un"
     r" especialista»",

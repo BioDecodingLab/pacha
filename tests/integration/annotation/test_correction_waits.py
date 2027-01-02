@@ -65,7 +65,9 @@ def _answer_later(
         judgement = states.derive(row, arrival)
         assert judgement is not None
         ReviewQueue(connection).keep(row, judgement)
-        CorrectionQueue(connection, scene.experts, states.judged_before).keep([row], arrival)
+        CorrectionQueue(connection, scene.experts, states.judged_before).keep(
+            {row: judgement}, arrival
+        )
 
 
 def test_a_count_that_stays_final_waits_for_an_expert_after_another_number(tmp_path: Path) -> None:

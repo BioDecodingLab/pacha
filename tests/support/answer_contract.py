@@ -10,6 +10,7 @@ postcondition is read from the rows that the subscriber derived from the act's r
 
 import datetime as dt
 import hashlib
+import json
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -17,26 +18,37 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Self
 
-from pacha.shared_kernel.dtos import BehaviourSpanView, SequenceAnswer
-from pacha.shared_kernel.enumerations import AnswerKind, FieldReaders
+from pacha.shared_kernel.dtos import (
+    BehaviourSpanView,
+    IndividualAnswer,
+    SequenceAnswer,
+    TrackAnswer,
+)
+from pacha.shared_kernel.enumerations import (
+    AnswerKind,
+    FieldReaders,
+    IndividualAnswerKind,
+    IndividualState,
+)
 from pacha.shared_kernel.files import database_digest, to_column
 from pacha.shared_kernel.identifiers import ObservationFieldId
 from pacha.shared_kernel.values import Interval
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.annotation import PartitionWorld
 from tests.support.answers import START, AnswerScene, given_value, unseen
-from tests.support.waiting_clause import WaitingArguments
+from tests.support.named_tapirs import UNSURE, TapirScene, known
 
 _DOUBT: Final = "quizá un tapir joven"
+_CATALOGUED: Final = IndividualAnswerKind.CATALOGUE_INDIVIDUAL
 _COMMENT: Final = "la cola parece larga"
 _SPAN: Final = BehaviourSpanView(
     behaviour="", start=dt.timedelta(seconds=1), end=dt.timedelta(seconds=3)
 )
 _ON_THE_INDIVIDUAL: Final = frozenset({"X6", "X7"} | {f"Q{n}" for n in range(26, 33)})
-"""The clauses of record_sequence_answers on the individual that she names, which wait.
+"""The clauses of record_sequence_answers that speak only of the individual that she names.
 
-X3 and X5 speak of the individual too. Their tests run on her field answers, which the code reads
-today, and A-INDIVIDUAL-RULE tests what the two clauses say of the individual (D-1114).
+X3 and X5 speak of the individual too. Their tests here run on her field answers, and
+``test_individuals_in_a_batch.py`` runs both on the individual.
 """
 
 
@@ -48,11 +60,13 @@ class AnswerBinding:
         scene: The taken batch.
         operation: The operation that the binding serves.
         answer: The answer of the last arranged call.
+        tapirs: The batch that asks the individual, once a clause on the individual arranges it.
     """
 
     scene: AnswerScene
     operation: str
     answer: SequenceAnswer | None = field(default=None)
+    tapirs: TapirScene | None = field(default=None)
 
     @classmethod
     def opener(cls, operation: str) -> Callable[[Path], AbstractContextManager[Self]]:
@@ -101,15 +115,11 @@ class AnswerBinding:
             arguments["partial_answer"] = self.answer
         else:
             arguments["answer"] = self.answer
-            if clause.identifier in _ON_THE_INDIVIDUAL:
-                waiting = f"{clause.identifier} of record_sequence_answers"
-                return Call(
-                    self.world.service,
-                    WaitingArguments(arguments, waiting, "A-INDIVIDUAL-RULE"),
-                )
         return Call(self.world.service, arguments)
 
     def _answer_for(self, identifier: str) -> SequenceAnswer:
+        if identifier in _ON_THE_INDIVIDUAL:
+            return self._answer_on_individuals(identifier)
         scene = self.scene
         not_visible = unseen(scene.listed)
         both = (scene.chose(scene.values[0]), scene.chose(scene.values[1]))
@@ -129,6 +139,19 @@ class AnswerBinding:
         if identifier in {"Q23", "Q24"}:
             identifier = "Q22"
         return answers.get(identifier, scene.answer)()
+
+    def _answer_on_individuals(self, identifier: str) -> SequenceAnswer:
+        """Answer the individual of two tracks: a known tapir, and a new or an unsure one."""
+        self.tapirs = tapirs = TapirScene.over(self.scene)
+        tapir = tapirs.tapir("T-07")
+        if identifier == "X7":
+            with self.world.by_hand() as rows:
+                rows.execute(
+                    "UPDATE individual SET state = ? WHERE id = ?",
+                    (IndividualState.DELETED.value, str(tapir)),
+                )
+        on_second = {"X6": known(tapir), "Q28": UNSURE}.get(identifier) or tapirs.proposal()
+        return tapirs.naming({self.scene.track: known(tapir), tapirs.second_track: on_second})
 
     def _hand_back(self) -> None:
         # A closing task writes the state; until it exists the test writes it (UC-05).
@@ -186,10 +209,10 @@ class AnswerBinding:
         if found == "P6":
             # No consistency rule exists before the task of list_rule_violations, so none breaks.
             return True
-        if found in {"P7", "P8"}:
-            # Both speak only of an individual that she names, and no arranged answer names one
-            # until the task of those clauses arranges it.
-            return self._names_no_individual()
+        if found == "P7":
+            return self._fits_its_parts()
+        if found == "P8":
+            return self._names_her_species()
         message = f"no binding reads the precondition {found}"
         raise AssertionError(message)
 
@@ -199,9 +222,28 @@ class AnswerBinding:
         )
         return rows == [(str(self.scene.holder),)]
 
-    def _names_no_individual(self) -> bool:
+    def _answers_on_individuals(self) -> list[tuple[TrackAnswer, IndividualAnswer]]:
         assert self.answer is not None  # The binding arranged an answer for this operation.
-        return all(track.individual is None for track in self.answer.track_answers)
+        return [(t, t.individual) for t in self.answer.track_answers if t.individual is not None]
+
+    def _fits_its_parts(self) -> bool:
+        return all(
+            (given.individual is not None) == (given.kind is _CATALOGUED)
+            and bool(given.views) == (given.kind is IndividualAnswerKind.NEW_INDIVIDUAL)
+            and sorted(str(each.medium) for each in given.flanks) == sorted(map(str, given.views))
+            for _, given in self._answers_on_individuals()
+        )
+
+    def _names_her_species(self) -> bool:
+        return all(
+            self.world.rows(
+                "SELECT 1 FROM individual WHERE id = ? AND species = ?",
+                str(given.individual),
+                str(track.field_answers[0].value),
+            )
+            for track, given in self._answers_on_individuals()
+            if given.individual is not None
+        )
 
     def _names_what_exists(self) -> bool:
         assert self.answer is not None  # The binding arranged an answer for this operation.
@@ -218,7 +260,7 @@ class AnswerBinding:
             for t in self.answer.track_answers
         )
 
-    def holds(self, clause: Clause, call: Call, result: object) -> bool:  # pylint: disable=too-many-return-statements  # One branch per clause.
+    def holds(self, clause: Clause, call: Call, result: object) -> bool:  # noqa: PLR0911  # pylint: disable=too-many-return-statements  # One branch per clause.
         """Tell whether a postcondition holds in the rows after the call.
 
         Args:
@@ -234,6 +276,8 @@ class AnswerBinding:
         scene = self.scene
         now = str(to_column(self.world.clock.now()))
         found = clause.identifier
+        if found in _ON_THE_INDIVIDUAL:
+            return self._individual_holds(found)
         assignment = self.world.rows(
             "SELECT opened_at, completed_at, state FROM assignment WHERE id = ?",
             str(scene.assignment),
@@ -285,6 +329,47 @@ class AnswerBinding:
         if found in checks:
             return checks[found]()
         return self._doubt_holds(found, answer, now)
+
+    def _individual_holds(self, found: str) -> bool:
+        """Read her two answers on the individual: on the scene's track and on the second one."""
+        assert self.tapirs is not None  # The clause arranged the batch that asks the individual.
+        written = self.world.rows(
+            "SELECT f.track, a.id, a.assignment, a.answer_kind, a.picked_views,"
+            " o.named_individual FROM answer a JOIN observation o ON o.id = a.id"
+            " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence WHERE f.field = ?",
+            str(self.scene.number),
+        )
+        by_track = {str(track): rest for track, *rest in written}
+        tracks = (str(self.scene.track), str(self.tapirs.second_track))
+        if len(written) != len(tracks) or set(by_track) != set(tracks):
+            return False
+        (_, _, _, _, named), (second, _, kind, views, other) = (by_track[t] for t in tracks)
+        given = dict(self._answers_by_track())
+        created = self.world.rows(
+            "SELECT id, species, code FROM individual WHERE state = ?",
+            IndividualState.PROPOSED.value,
+        )
+        flanks = self.world.rows(
+            "SELECT medium, flank FROM answer_view_flank WHERE answer = ?", str(second)
+        )
+        checks: dict[str, Callable[[], bool]] = {
+            "Q26": lambda: True,  # The rows above are her answers on the individual field.
+            "Q27": lambda: {row[2] for row in written} == {str(self.scene.assignment)},
+            "Q28": lambda: kind == AnswerKind.UNKNOWN.value and other is None,
+            "Q29": lambda: [row[2] for row in created] == [None],
+            "Q30": lambda: [row[1] for row in created] == [str(self.scene.values[0])],
+            "Q31": lambda: (
+                named == str(given[tracks[0]].individual) and [other] == [row[0] for row in created]
+            ),
+            "Q32": lambda: (
+                sorted(json.loads(str(views))) == sorted(map(str, given[tracks[1]].views))
+                and set(flanks) == {(str(f.medium), f.flank.value) for f in given[tracks[1]].flanks}
+            ),
+        }
+        return checks[found]()
+
+    def _answers_by_track(self) -> Iterator[tuple[str, IndividualAnswer]]:
+        return ((str(track.track), given) for track, given in self._answers_on_individuals())
 
     def _doubt_holds(self, found: str, answer: tuple[object, ...], now: str) -> bool:
         scene = self.scene

@@ -27,7 +27,13 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
 )
 from pacha.shared_kernel.records import Record
-from pacha.shared_kernel.values import ArrivalKey, ClosedAssignment, KeptActs, ReopenedField
+from pacha.shared_kernel.values import (
+    ArrivalKey,
+    ClosedAssignment,
+    KeptActs,
+    ReopenedField,
+    StoppedIndividualAnswers,
+)
 from pacha.shared_kernel.views import OwnerFile, PeopleView
 from tests.support.bus import stamp_at
 from tests.support.clock import FakeClock
@@ -63,6 +69,7 @@ class FakeAudience:  # pylint: disable=too-many-instance-attributes  # One per a
         joined: The people who became coordinators later, by the stamp from which they hold it.
         escalations: The expert who issued each escalation.
         reopened: The fields that left Final through a record, by the record's identifier.
+        stopped: The answers on an individual that a record stopped, by the same identifier.
         closed: The assignment that each closing record closed.
         settled: The escalations that each record completed before their holder answered.
         names: The sequence name of each medium.
@@ -75,6 +82,7 @@ class FakeAudience:  # pylint: disable=too-many-instance-attributes  # One per a
     joined: dict[PersonId, dt.datetime] = field(default_factory=dict)
     escalations: dict[AssignmentId, PersonId] = field(default_factory=dict)
     reopened: dict[RecordId, tuple[ReopenedField, ...]] = field(default_factory=dict)
+    stopped: dict[RecordId, tuple[StoppedIndividualAnswers, ...]] = field(default_factory=dict)
     closed: dict[RecordId, ClosedAssignment] = field(default_factory=dict)
     settled: dict[RecordId, tuple[ClosedAssignment, ...]] = field(default_factory=dict)
     names: dict[MediaId, str] = field(default_factory=dict)
@@ -109,6 +117,11 @@ class FakeAudience:  # pylint: disable=too-many-instance-attributes  # One per a
         """Give the fields that the test says the arrival's record reopened."""
         self._ask("reopened_fields", as_of)
         return self.reopened.get(as_of.record, ())
+
+    def stopped_individual_answers(self, as_of: ArrivalKey) -> tuple[StoppedIndividualAnswers, ...]:
+        """Give the answers on an individual that the test says the arrival's record stopped."""
+        self._ask("stopped_individual_answers", as_of)
+        return self.stopped.get(as_of.record, ())
 
     def medium_name(self, media: MediaId, as_of: ArrivalKey) -> str | None:
         """Give the sequence name that the test set for the medium."""
@@ -165,6 +178,10 @@ class AudienceBeside:
     def reopened_fields(self, as_of: ArrivalKey) -> tuple[ReopenedField, ...]:
         """Give the fields that Annotation's file says the record reopened."""
         return self._annotation.reopened_fields(as_of)
+
+    def stopped_individual_answers(self, as_of: ArrivalKey) -> tuple[StoppedIndividualAnswers, ...]:
+        """Give the answers on an individual that Annotation's file says the record stopped."""
+        return self._annotation.stopped_individual_answers(as_of)
 
     # pylint: disable-next=useless-return  # The protocol answers None, and mypy wants the return.
     def medium_name(self, media: MediaId, as_of: ArrivalKey) -> str | None:

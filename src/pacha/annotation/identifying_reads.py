@@ -8,7 +8,7 @@ Field register keep, and ``identifying`` turns the rows into the data of the loc
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import Final
 
@@ -22,6 +22,7 @@ from pacha.shared_kernel.enumerations import (
     Flank,
     IndividualState,
 )
+from pacha.shared_kernel.given_answers import IS_HER_LATEST, STILL_ANSWERS
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     IndividualId,
@@ -52,10 +53,11 @@ _SPECIES_OF_THE_ANIMAL: Final = (
 # The answers of the field that are current and that no coordinator discarded, in the order their
 # authors wrote them (D-521, D-371).
 _ANSWERS: Final = (
-    "SELECT a.id, a.classified_by, o.named_individual, a.picked_views, a.comment"
+    "SELECT a.id, a.classified_by, o.named_individual,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " a.picked_views, a.comment"
     " FROM answer a JOIN observation o ON o.id = a.id"
     " WHERE o.field_of_a_sequence = ? AND a.state = ?"
-    " AND a.id NOT IN (SELECT answer FROM discard_discarded_answers)"
+    f" AND {STILL_ANSWERS.format(answer='a')}"
     " ORDER BY o.classification_timestamp, a.id"
 )
 # The flanks that the counted answers of the field mark, the latest answer last. A discarded
@@ -68,12 +70,17 @@ _COUNTED_FLANKS: Final = (
     " ORDER BY o.classification_timestamp, a.id"
 )
 _FLANKS_OF_ANSWER: Final = "SELECT medium, flank FROM answer_view_flank WHERE answer = ?"
-# Her own current answers that name an individual on the other tracks of the sequence (D-274).
+# Her own answers that name an individual on the other tracks of the sequence (D-274). An answer
+# that she wrote again names nothing more, even while the later one waits for its arrival, so the
+# individual is free for this track (UC-02 V15.3, D-371).
 _NAMING_ON_OTHER_TRACKS: Final = (
-    "SELECT o.id, o.named_individual, f.track FROM observation o JOIN answer a ON a.id = o.id"
+    "SELECT o.id, o.named_individual, f.track"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " FROM observation o JOIN answer a ON a.id = o.id"
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
     " WHERE a.classified_by = ? AND a.state = ? AND o.named_individual IS NOT NULL"
-    " AND f.sequence = ? AND f.track != ? ORDER BY o.id"
+    f" AND f.sequence = ? AND f.track != ? AND {STILL_ANSWERS.format(answer='a')}"
+    f" AND {IS_HER_LATEST.format(answer='a', observation='o')}"
+    " ORDER BY o.id"
 )
 
 
@@ -270,8 +277,9 @@ class IdentifyingReads:
         *,
         sequence: SequenceId,
         track: TrackId | None,
+        replaced: Collection[TrackId] = (),
     ) -> tuple[ObservationId, TrackId] | None:
-        """Find her own current answer that names the individual on another track of the sequence.
+        """Find her own latest answer that names the individual on another track of the sequence.
 
         One individual cannot be on two tracks of a sequence. A standing merge sends an answer for
         the absorbed code to the code kept, so two codes that a merge joins are one individual
@@ -283,6 +291,8 @@ class IdentifyingReads:
             individual: The individual that she names now.
             sequence: The animal's sequence.
             track: The animal's track; a field with no track has no other track to compare with.
+            replaced: The tracks whose individual the same save answers again, so that she may swap
+                two individuals in one save (UC-02 V10.3).
 
         Returns:
             Her answer and the other track that it belongs to, or None when none names it.
@@ -298,6 +308,8 @@ class IdentifyingReads:
             ),
         ).fetchall()
         for answer, named, other in rows:
+            if TrackId(uuid.UUID(str(other))) in replaced:
+                continue
             if individual_kept(self._connection, IndividualId(uuid.UUID(str(named)))) == wanted:
                 return ObservationId(uuid.UUID(str(answer))), TrackId(uuid.UUID(str(other)))
         return None

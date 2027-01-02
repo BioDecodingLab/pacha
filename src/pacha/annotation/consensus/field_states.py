@@ -21,8 +21,10 @@ answers, the rule reads every version of the rule with its arrival and its sensi
 the blank of «Tipo de observación», the detector's boxes on the sequence by their arrival and,
 through Synchronisation and membership's view, the experts on hand when each answer arrived
 (D-273, D-277, D-741, D-1095). An individual field also reads the merges that arrived, and gives
-its answers no vote while the species field of its track is not Final (UC-48 E9, D-286). It asks
-the sensitive target when that field is Final on a sensitive species (D-727).
+its answers no vote while the species field of its track is not Final (UC-48 E9, D-286). The judge
+therefore judges the species of an animal first and then its individual, and marks which answers
+on the individual count (pacha.annotation.consensus.named_individuals). The individual asks the
+sensitive target when its species field is Final on a sensitive species (D-727).
 """
 
 # pylint: disable=too-many-lines  # The judge's readers and selectors share the row helpers below.
@@ -60,7 +62,8 @@ from pacha.annotation.consensus.judgement import (
     RuleVersions,
     judge,
 )
-from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
+from pacha.annotation.consensus.named_individuals import NamedIndividuals
+from pacha.annotation.consensus.new_individuals import NewIndividuals, pooled_proposals
 from pacha.annotation.consensus.proposed import ProposedVersion
 from pacha.annotation.consensus.ranks import leaves_finer_rank_open
 from pacha.annotation.consensus.restricted import (
@@ -110,6 +113,7 @@ from pacha.shared_kernel.enumerations import (
     Role,
 )
 from pacha.shared_kernel.files import OwnFile, to_column
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL
 from pacha.shared_kernel.identifiers import (
     FieldOfASequenceId,
     FieldValueId,
@@ -154,12 +158,14 @@ _ARRIVED_ANSWERS: Final = (
     " JOIN answer a ON a.id = o.id"
     " WHERE o.field_of_a_sequence = ? AND o.arrived_at IS NOT NULL"
 )
-# An answer that names an individual of a species its animal left gives no vote now (D-865).
-_COUNTED_ANSWERS: Final = f"{_ARRIVED_ANSWERS} AND a.counted = 1 AND NOT {NAMES_ANOTHER_SPECIES}"
-# The answers that counted at an earlier arrival: those that count now, and the listed ones, which
-# a coordinator discarded after it.
+# An answer that the animal's species stops is read too, since the species of this judgement
+# decides again whether it counts (UC-48 E2, E9).
+_COUNTED_ANSWERS: Final = f"{_ARRIVED_ANSWERS} AND {COUNTS_ONCE_FINAL.format(answer='a')}"
+# The answers that counted at an earlier arrival: those that count now, those that the species
+# stops now, and the listed ones, which a coordinator discarded after it.
 _ANSWERS_COUNTED_THEN: Final = (
-    f"{_ARRIVED_ANSWERS} AND (a.counted = 1"  # noqa: S608  # nosec B608  # Both are fixed texts.
+    f"{_ARRIVED_ANSWERS}"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    f" AND ({COUNTS_ONCE_FINAL.format(answer='a')}"
     " OR o.id IN (SELECT value FROM json_each(?)))"
 )
 # Of those answers, the experts' corrections: the answers that came through no assignment (I-19).
@@ -188,7 +194,8 @@ _WAITING_CORRECTION: Final = (
 _NOT_COUNTED_ANSWERS: Final = (
     "SELECT o.id, a.classified_by, o.arrived_at, o.classification_timestamp FROM observation o"
     " JOIN answer a ON a.id = o.id"
-    " WHERE o.field_of_a_sequence = ? AND a.counted = 0 AND o.arrived_at IS NOT NULL"
+    " WHERE o.field_of_a_sequence = ? AND a.counted = 0 AND a.stopped_by_species IS NOT 1"
+    " AND o.arrived_at IS NOT NULL"
 )
 # The sighting of an individual is its track once the individual field of the track is Final on it
 # (A79), so the track takes that Final value, or none while the field has none.
@@ -301,6 +308,39 @@ class FieldReading:
 
 
 @dataclass(frozen=True)
+class _AnsweredField:
+    """The field of a sequence whose answers a reading takes from the file.
+
+    Attributes:
+        identifier: The field of the sequence.
+        organisation: The organisation whose experts on hand each answer reads.
+        individual: Whether the field asks which individual the animal is, where a proposal of a
+            new individual joins the first one and «not identifiable» votes (UC-48 V1, UC-02 V15).
+    """
+
+    identifier: FieldOfASequenceId
+    organisation: OrganisationId
+    individual: bool = False
+
+
+@dataclass(frozen=True)
+class _GivenAnswers:
+    """The answers on a field that arrived, parted by what each does in the vote.
+
+    Attributes:
+        voting: The answers that vote.
+        not_counted: The answers without a vote, those on an individual of another species among
+            them.
+        waiting: The answers on an individual whose animal's species is not Final yet, which
+            vote once it is.
+    """
+
+    voting: tuple[CountedAnswer, ...]
+    not_counted: tuple[NotCountedAnswer, ...]
+    waiting: tuple[CountedAnswer, ...]
+
+
+@dataclass(frozen=True)
 class _Reading:
     """What every field of one observation field shares: its shape and the line of its rule.
 
@@ -354,7 +394,10 @@ class FieldStates:
     def derive(
         self, field: FieldOfASequenceId, arrival: ArrivalKey | None = None
     ) -> FieldJudgement | None:
-        """Judge one field of a sequence again and write its state.
+        """Judge one field of a sequence again, and write its state and the marks of its answers.
+
+        Judge the species of an animal before its individual, whose answers count by the state
+        that the species then has (UC-48 E2, E9).
 
         Args:
             field: The identifier of the field of the sequence.
@@ -376,6 +419,10 @@ class FieldStates:
         judgement = self.judgement(field, arrival)
         if judgement is not None:
             self._write(field, judgement)
+            # The species was judged before its dependents, so the marks follow the state that it
+            # now has. A waiting record changes no state, and so no mark (D-370).
+            if arrival is not None:
+                NamedIndividuals(self._connection).mark(field, arrival, self._experts)
         return judgement
 
     def mark_without_expert(self, field: FieldOfASequenceId, arrival: ArrivalKey) -> None:
@@ -526,24 +573,16 @@ class FieldStates:
     ) -> "FieldEvidence":
         # Her copy shows the vote with her own waiting correction counted, placed after every
         # answer that arrived; no waiting record changes the stored state (UC-18 V8, D-370).
-        organisation = OrganisationId(
-            uuid.UUID(
-                str(
-                    self._connection.execute(
-                        "SELECT o.organisation FROM field_of_a_sequence f"
-                        " JOIN observation_field o ON o.id = f.field WHERE f.id = ?",
-                        (str(field),),
-                    ).fetchone()[0]
-                )
-            )
-        )
         stamps = [each.arrival.stamp for each in evidence.answers]
         made_at = self._connection.execute(
             "SELECT classification_timestamp FROM observation WHERE id = ?", (str(answer),)
         ).fetchone()[0]
         after = max([*stamps, _instant(made_at)]) + dt.timedelta(microseconds=1)
         rows = self._connection.execute(_WAITING_CORRECTION, (to_column(after), str(answer)))
-        added = self._counted(rows.fetchall(), field, organisation)
+        # An expert's «not identifiable» votes on a field of any kind, and a proposal that waits
+        # joins no pool, so her correction reads alike on an individual field.
+        asked = _AnsweredField(field, evidence.place.organisation)
+        added = self._counted(rows.fetchall(), asked)
         return replace(evidence, answers=(*evidence.answers, *added))
 
     def judgement_once_arrived(
@@ -633,14 +672,14 @@ class FieldStates:
         if now is None:
             return None
         observation_field = now.place.observation_field
+        individual = now.shape.kind is FieldKind.INDIVIDUAL
+        asked = _AnsweredField(field, now.place.organisation, individual=individual)
         then = replace(
             now,
-            answers=self._counted_before(
-                _ANSWERS_COUNTED_THEN, field, now.place.organisation, instant
-            ),
+            answers=self._counted_before(_ANSWERS_COUNTED_THEN, asked, instant),
             agreeing_answers=agreeing_answers_asked(self._connection, observation_field, instant),
         ).before(instant)
-        if now.shape.kind is not FieldKind.INDIVIDUAL:
+        if not individual:
             species = self._species_judged_before(_SENSITIVE_ANIMAL, str(field), instant)
             sensitive = any(each.names_sensitive_species for each in species)
             return replace(then, shape=replace(now.shape, names_sensitive_animal=sensitive))
@@ -679,28 +718,30 @@ class FieldStates:
             each.values
             for (species,) in rows
             for each in self._counted_before(
-                _CORRECTIONS_COUNTED_THEN, _field_of(species), place.organisation, instant
+                _CORRECTIONS_COUNTED_THEN,
+                _AnsweredField(_field_of(species), place.organisation, individual=False),
+                instant,
             )
             if each.values and arrival_order(each.arrival) < arrival_order(instant)
         ]
 
     def _counted_before(
-        self,
-        statement: str,
-        field: FieldOfASequenceId,
-        organisation: OrganisationId,
-        instant: ArrivalKey,
+        self, statement: str, asked: "_AnsweredField", instant: ArrivalKey
     ) -> tuple[CountedAnswer, ...]:
         # A discard counts from its own arrival, so an answer that a later one took out counted
         # until then. An expert's correction would otherwise lose the Final value that it met, and
         # its wait for another expert (D-184, D-996).
         discarded_later = frozenset(
             ObservationId(uuid.UUID(str(answer)))
-            for answer, stamp, discard in self._connection.execute(_DISCARDS, (str(field),))
+            for answer, stamp, discard in self._connection.execute(
+                _DISCARDS, (str(asked.identifier),)
+            )
             if arrival_order(_arrival(stamp, discard)) >= arrival_order(instant)
         )
-        rows = self._connection.execute(statement, (str(field), _json_list(discarded_later)))
-        return tuple(self._counted(rows.fetchall(), field, organisation))
+        rows = self._connection.execute(
+            statement, (str(asked.identifier), _json_list(discarded_later))
+        )
+        return tuple(self._counted(rows.fetchall(), asked))
 
     def _species_judged_before(
         self, statement: str, field: str, instant: ArrivalKey
@@ -777,19 +818,22 @@ class FieldStates:
         ).fetchone()
         if found is None:
             return None
-        kind, several, organisation_text, observation_field, sequence, track = found
+        *_, organisation_text, observation_field, sequence, track = found
         place = FieldPlace(
             OrganisationId(uuid.UUID(str(organisation_text))),
             ObservationFieldId(uuid.UUID(str(observation_field))),
             SequenceId(uuid.UUID(str(sequence))),
         )
-        reading = self._reading(place.observation_field, kind, several, place.organisation)
+        reading = self._reading(place.observation_field, found[0], found[1], place.organisation)
         if reading is None:
             return None
         individual = reading.shape.kind is FieldKind.INDIVIDUAL
         # The rule acts on the individual only after the animal's species is Final, so until then
         # each individual answer stays in the history and gives no vote (UC-48 E9, D-286).
         silent = individual and not self._species_is_final(track, without)
+        given = self._given(
+            _AnsweredField(field, place.organisation, individual=individual), without, silent=silent
+        )
         # A field that describes an animal of a sensitive species asks the sensitive target
         # (D-727). The individual reads the species that its animal is Final on.
         if individual:
@@ -802,18 +846,13 @@ class FieldStates:
             place,
             shape,
             reading.versions,
-            ()
-            if silent
-            else tuple(
-                each
-                for each in self._answers(field, place.organisation)
-                if each.answer not in without
-            ),
-            tuple(self._not_counted(field)),
+            given.voting,
+            given.not_counted,
             self._detector(str(sequence)),
             tuple(arrived_moves(self._connection)) if individual else (),
             silent,
             reading.agreeing_answers,
+            given.waiting,
         )
 
     def as_known(self, evidence: FieldEvidence, instant: ArrivalKey) -> FieldEvidence:
@@ -1065,23 +1104,38 @@ class FieldStates:
             for value, added_at in rows
         )
 
-    def _answers(
-        self, field: FieldOfASequenceId, organisation: OrganisationId
-    ) -> list[CountedAnswer]:
-        rows = self._connection.execute(_COUNTED_ANSWERS, (str(field),)).fetchall()
-        return self._counted(rows, field, organisation)
+    def _given(
+        self, asked: "_AnsweredField", without: frozenset[ObservationId], *, silent: bool
+    ) -> "_GivenAnswers":
+        # An answer that names an individual of another species gives no vote, as a discarded one
+        # gives none, and stays in the history (UC-48 E2).
+        rows = self._connection.execute(_COUNTED_ANSWERS, (str(asked.identifier),)).fetchall()
+        answers = [each for each in self._counted(rows, asked) if each.answer not in without]
+        not_counted = self._not_counted(asked.identifier)
+        if silent:
+            return _GivenAnswers((), tuple(not_counted), tuple(answers))
+        strangers = (
+            NamedIndividuals(self._connection).of_another_species(asked.identifier)
+            if asked.individual
+            else frozenset()
+        )
+        not_counted.extend(
+            NotCountedAnswer(each.answer, each.author, each.arrival, each.made_at)
+            for each in answers
+            if each.answer in strangers
+        )
+        voting = tuple(each for each in answers if each.answer not in strangers)
+        return _GivenAnswers(voting, tuple(not_counted), ())
 
     def _counted(
-        self,
-        rows: Sequence[tuple[Any, ...]],
-        field: FieldOfASequenceId,
-        organisation: OrganisationId,
+        self, rows: Sequence[tuple[Any, ...]], asked: "_AnsweredField"
     ) -> list[CountedAnswer]:
+        pooled = pooled_proposals(self._connection, asked.identifier) if asked.individual else {}
         chosen: dict[str, set[FieldValueId]] = {}
         for answer, value in self._connection.execute(
             "SELECT v.observation, v.field_value FROM observation_values v"
             " JOIN observation o ON o.id = v.observation WHERE o.field_of_a_sequence = ?",
-            (str(field),),
+            (str(asked.identifier),),
         ):
             chosen.setdefault(str(answer), set()).add(FieldValueId(uuid.UUID(str(value))))
         return [
@@ -1091,21 +1145,28 @@ class FieldStates:
                 arrival=_arrival(arrived_at, answer),
                 role=None if role is None else Role(str(role)),
                 kind=AnswerKind(str(kind)),
-                values=frozenset(chosen.get(str(answer), ())) | self._named(named),
+                values=frozenset(chosen.get(str(answer), ())) | self._named(named, pooled),
                 number=None if number is None else float(number),
                 flagged=bool(flagged),
                 made_at=_instant(made_at),
-                on_hand=self._on_hand(organisation, _arrival(arrived_at, answer)),
+                on_hand=self._on_hand(asked.organisation, _arrival(arrived_at, answer)),
+                unknown_votes=asked.individual,
             )
             for answer, author, arrived_at, role, kind, flagged, number, made_at, named in rows
         ]
 
     @staticmethod
-    def _named(individual: object) -> frozenset[FieldValueId]:
+    def _named(
+        individual: object, pooled: Mapping[FieldValueId, FieldValueId]
+    ) -> frozenset[FieldValueId]:
         # An answer on the individual field votes for the individual it names, whose identifier
         # is the vote's option, as a value's identifier is the option of a list field. The merges
-        # that had arrived by each arrival send the vote on to the code kept (UC-49 V1, V5).
-        return frozenset() if individual is None else frozenset({_value_of(individual)})
+        # that had arrived by each arrival send the vote on to the code kept (UC-49 V1, V5). A
+        # proposed individual votes for the first proposed for the animal (UC-48 V1).
+        if individual is None:
+            return frozenset()
+        named = _value_of(individual)
+        return frozenset({pooled.get(named, named)})
 
     def _on_hand(self, organisation: OrganisationId, arrival: ArrivalKey) -> ExpertsOnHand | None:
         # The waiver is judged once per answer, with the grants and removals whose records had
@@ -1341,6 +1402,8 @@ class FieldJudge:
             f" freeing by {_qualified(CompleteSequences)}"
             f" completing by {_qualified(EmptiedAssignments)}"
             f" noting by {_qualified(Reopenings)} and {_qualified(ExchangeNotes)}"
+            f" marking by {_qualified(NamedIndividuals)}"
+            f" entering by {_qualified(NewIndividuals)}"
             f" checking by {_qualified(ExpertsChecks)}"
             f" with {_qualified(judge)} over {self._touched.__name__}{reading}"
         )
@@ -1387,8 +1450,12 @@ class FieldJudge:
         if arrival is not None:
             emptied.complete(working, record, arrival, hers=hers)
             # The vote reads the records that arrived, so only an arrival takes a field out of
-            # Final, and every computer notes the same authors to tell (D-943).
-            reopenings.note(were_final, arrival)
+            # Final, and every computer notes the same authors to tell (D-943). The author of an
+            # answer on an individual that waits for its species has a notice of its own (UC-48 E9).
+            reopenings.note(
+                were_final - NamedIndividuals(self._connection).waiting_for_species(were_final),
+                arrival,
+            )
             # A state counts from an arrival, so a record that waits here belongs to no exchange.
             self._notes.note(judged, record, arrival)
             of_judged = sequences_of(self._connection, judged)
@@ -1407,12 +1474,16 @@ class FieldJudge:
     ) -> list[FieldOfASequenceId]:
         """Derive the state and the queue entries of each field, and give the fields judged."""
         queue = ReviewQueue(self._connection)
-        judged: list[FieldOfASequenceId] = []
+        judged: dict[FieldOfASequenceId, FieldJudgement] = {}
         for field in touched:
             judgement = states.derive(field, arrival)
             if judgement is not None:
                 queue.keep(field, judgement)
-                judged.append(field)
+                judged[field] = judgement
+                # Only an arrival gives a code, since every computer handles the arrivals in one
+                # order and a waiting record changes no catalogue (UC-48 V1.2, D-1091).
+                if arrival is not None:
+                    self._enter_new_individuals(states, field, judgement, arrival)
         CorrectionQueue(self._connection, self._experts, states.judged_before).keep(judged, arrival)
         if arrival is not None:
             # A field's change may make its sequence Final or take it out of Final, so the draw of
@@ -1420,7 +1491,21 @@ class FieldJudge:
             # computer alone, so a draw for it would give an entry that no other computer holds
             # (D-1085, D-370).
             queue.draw_sequences_of(judged)
-        return judged
+        return list(judged)
+
+    def _enter_new_individuals(
+        self,
+        states: FieldStates,
+        field: FieldOfASequenceId,
+        judgement: FieldJudgement,
+        arrival: ArrivalKey,
+    ) -> None:
+        new = NewIndividuals(self._connection)
+        proposed = new.without_a_code(judgement.final_values)
+        # The voters are read only for a field that is Final on a proposed individual, which few
+        # fields are, since reading them again costs as much as the judgement.
+        if proposed and (evidence := states.evidence(field)) is not None:
+            new.enter(proposed, evidence.current_answers(), arrival)
 
 
 def _with_dependents(
@@ -1516,7 +1601,8 @@ class ExpertsLeft:
             states.mark_without_expert(field, arrival)
         # A corrected field that waited on the coordinators' list joins the review queue once
         # another expert is active, and leaves it once none is (UC-18 E2, D-941).
-        CorrectionQueue(self._connection, self._experts, states.judged_before).keep(fields, arrival)
+        corrections = CorrectionQueue(self._connection, self._experts, states.judged_before)
+        corrections.keep_corrections(fields, arrival)
         # This step judges no field, so only the author's own act took the last one from her.
         emptied.complete((), record, arrival, hers=hers)
 
@@ -1718,9 +1804,10 @@ class AnswerRoles:
         # (UC-10 E23). The test of ``qualified`` is a second guard: ``late_answers`` keeps the
         # answers of a person without such a role from counting at all.
         taken = self._connection.execute(
-            "SELECT t.kind FROM answer a JOIN arrived_take t"
+            "SELECT t.kind FROM answer a JOIN arrived_take t"  # noqa: S608  # nosec B608  # Fixed text, no value.
             " ON t.id = a.assignment AND t.holder = a.classified_by"
-            " WHERE a.id = ? AND a.author_role IS NULL AND a.counted = 1 AND t.qualified = 1",
+            " WHERE a.id = ? AND a.author_role IS NULL AND t.qualified = 1"
+            f" AND {COUNTS_ONCE_FINAL.format(answer='a')}",
             (str(answer),),
         ).fetchone()
         if taken is not None:

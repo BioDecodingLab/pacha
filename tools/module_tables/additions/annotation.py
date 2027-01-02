@@ -187,6 +187,19 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         ),
     ),
     Addition(
+        "answer",
+        "UC-48 E2 and E9, D-286: the species field of the animal stops and restores the answers on "
+        "its individual, so the row keeps its effect apart from the answer's own verdict, and a "
+        "discard made while the species is Open still holds once it is Final again",
+        (
+            optional(
+                "stopped_by_species",
+                "INTEGER",
+                "Optional[bool]: 1 while the species stops the answer; none before it was judged",
+            ),
+        ),
+    ),
+    Addition(
         "answer_blanking",
         "D-953, D-370 and D-1091: a coordinator's later version of an answer blanks its text in "
         "the shared folder, versions arrive in any order and the arrival check may refuse one, so "
@@ -859,6 +872,17 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("taxonomic_group", "TEXT", "A196: TaxonomicGroup of that rank"),
         ),
         key=("species", "rank"),
+    ),
+    Addition(
+        "stopped_individual_answer",
+        _WHOM_TO_TELL,
+        (
+            required("record", "TEXT", "RecordId: the record that changed the animal's species"),
+            required("field_of_a_sequence", "TEXT", "FieldOfASequenceId: the individual field"),
+            flag("species_open", "bool: 0 when the species became Final as another species"),
+            required("authors", "TEXT", "JSON: each PersonId whose current answer it stopped"),
+        ),
+        key=("record", "field_of_a_sequence"),
     ),
     Addition(
         "track",

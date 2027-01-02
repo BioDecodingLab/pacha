@@ -671,6 +671,24 @@ class ReopenedField:
 
 
 @dataclass(frozen=True)
+class StoppedIndividualAnswers:
+    """The answers on one animal's individual that one record stopped (UC-48 E2, E9).
+
+    Annotation notes them when it judges the field, and the Desktop shell tells the authors.
+
+    Attributes:
+        field: The individual field of the animal.
+        species_open: True when the animal's species field became Open, so the answers wait;
+            False when it became Final on another species than that of the individual they name.
+        authors: The authors of the current answers that the record stopped.
+    """
+
+    field: FieldOfASequenceId
+    species_open: bool
+    authors: frozenset[PersonId]
+
+
+@dataclass(frozen=True)
 class ClosedAssignment:
     """An assignment that a record closed, with the people to tell (UC-16 E8, UC-19 E7, E10).
 

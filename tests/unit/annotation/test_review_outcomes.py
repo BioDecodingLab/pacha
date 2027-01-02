@@ -47,7 +47,7 @@ def _answered_and_waiting(queue: ReviewQueue) -> FieldOfASequenceId:
     # Her answer lets the rule derive the entries that the answers give. No answer gives this
     # reason, so its entry stays.
     row = queue.scene.fields[1]
-    queue.queue(row, ReviewReason.INDIVIDUAL_TO_CONFIRM)
+    queue.queue(row, ReviewReason.DOUBTED_IN_AN_ANALYSIS)
     queue.answer(row=row)
     return row
 

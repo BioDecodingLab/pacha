@@ -166,6 +166,7 @@ from pacha.shared_kernel.dtos import (
     TextChange,
     ThreatCategoryProposalView,
     ThreatProposal,
+    TrackAnswer,
     TrackStretch,
     TrackView,
     UnsavedWork,
@@ -310,6 +311,27 @@ def refuse_unfit_individual_answer(answer: IndividualAnswer) -> None:
     if not answer.views <= marked:
         message = "a view that she picked has no flank"
         raise InvalidInputError(_ANSWER_INPUT, message)
+
+
+def fields_answered(
+    track_answer: TrackAnswer, individual: ObservationFieldId | None
+) -> set[ObservationFieldId | None]:
+    """Name the fields that her answer on one track answers, in any way (UC-02 V15.2, E8).
+
+    Args:
+        track_answer: Her answer on the track.
+        individual: The field that the batch asks for the individual of an animal, or None when it
+            asks none.
+
+    Returns:
+        The field of each answer, a flag and «not visible» included, and the individual field when
+        she answers the individual of the track. None stands there when the batch asks no
+        individual, and no batch asks None.
+    """
+    answered: set[ObservationFieldId | None] = {given.field for given in track_answer.field_answers}
+    if track_answer.individual is not None:
+        answered.add(individual)
+    return answered
 
 
 def refuse_unfit_merge(merge: IndividualMerge, kept: "Individual", absorbed: "Individual") -> None:
@@ -7420,7 +7442,12 @@ class BatchAssignment(Assignment):
         """
         return sequence in self.still_held
 
-    def asks_every_field_of(self, answer: SequenceAnswer, roles: frozenset[Role]) -> bool:
+    def asks_every_field_of(
+        self,
+        answer: SequenceAnswer,
+        roles: frozenset[Role],
+        individual: ObservationFieldId | None = None,
+    ) -> bool:
         """Tell whether the batch asks every field that the answer names, of her roles.
 
         A coordinator may stop asking a field, or keep it to readers that her roles are not
@@ -7431,17 +7458,27 @@ class BatchAssignment(Assignment):
         Args:
             answer: Her answer to the sequence.
             roles: The roles she holds now.
+            individual: The field that the batch asks for the individual of an animal, or None
+                when it asks none.
 
         Returns:
-            True when each field named is asked and her roles may answer it.
+            True when each field named is asked and her roles may answer it. The individual of a
+            track names the individual field (UC-02 V15.2).
         """
         return all(
-            given.field in self.asked_fields and may_answer(self.asked_fields[given.field], roles)
+            field in self.asked_fields and may_answer(self.asked_fields[field], roles)
+            if field is not None
+            else False
             for track_answer in answer.track_answers
-            for given in track_answer.field_answers
+            for field in fields_answered(track_answer, individual)
         )
 
-    def leaves_asked_field_blank(self, answer: SequenceAnswer, roles: frozenset[Role]) -> bool:
+    def leaves_asked_field_blank(
+        self,
+        answer: SequenceAnswer,
+        roles: frozenset[Role],
+        individual: ObservationFieldId | None = None,
+    ) -> bool:
         """Tell whether a track she answers lacks an answer to a field the batch asks of her.
 
         Each asked field takes a value, not visible or a flag on every track she answers (UC-02
@@ -7453,13 +7490,15 @@ class BatchAssignment(Assignment):
         Args:
             answer: Her answer to the sequence.
             roles: The roles she holds now.
+            individual: The field that the batch asks for the individual of an animal, or None
+                when it asks none; her answer on the individual of a track answers it.
 
         Returns:
             True when some track misses an asked field that her roles may answer.
         """
         owed = {field for field, readers in self.asked_fields.items() if may_answer(readers, roles)}
         return any(
-            not owed <= {given.field for given in track_answer.field_answers}
+            not owed <= fields_answered(track_answer, individual)
             for track_answer in answer.track_answers
         )
 

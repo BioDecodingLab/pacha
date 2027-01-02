@@ -32,7 +32,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.arrival_roles import RolesHeld
 from pacha.annotation.arrived_state import mark_completed
-from pacha.annotation.consensus.corrections import holds_expert_role
+from pacha.annotation.consensus.corrections import answered_before, holds_expert_role
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.domain import Answer, BehaviourSpan, Message, NotPublicMark
 from pacha.annotation.escalation_records import settle_escalation_of_answer
@@ -408,18 +408,9 @@ class AnswerHandler:
         # A person answers a field once, so her earlier answer on it bars a correction (UC-18 E5,
         # D-338). The opening of a reply closes the answers that she gave on the sequence, and it
         # bars no correction of a field that she never answered (D-717).
-        if self._answered_before(body):
+        if answered_before(self._connection, body.field_of_a_sequence, body.classified_by):
             return _Judgement(counts=False, reason=NotCountedReason.GIVEN_AFTER_HER_ANSWERS_CLOSED)
         return _Judgement(counts=True)
-
-    def _answered_before(self, body: _AnswerBody) -> bool:
-        # An answer counts only from its arrival, so the correction's own row never bars it.
-        row = self._connection.execute(
-            "SELECT 1 FROM observation o JOIN answer a ON a.id = o.id"
-            " WHERE o.field_of_a_sequence = ? AND a.classified_by = ? AND a.counted = 1 LIMIT 1",
-            (to_column(body.field_of_a_sequence), to_column(body.classified_by)),
-        ).fetchone()
-        return row is not None
 
     def _bring_reviewed_field(self, body: _AnswerBody) -> None:
         # An expert may answer a field that a match alone made on the animal's track, in a review

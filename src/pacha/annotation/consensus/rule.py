@@ -28,7 +28,7 @@ import pacha_loops
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consensus.taxa import NO_ACCEPTED_RANKS, AcceptedRanks, SpeciesList
 from pacha.annotation.defaults import RuleValues
-from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, FinalKind, Role
+from pacha.shared_kernel.enumerations import AnswerKind, FieldKind, Role
 from pacha.shared_kernel.identifiers import FieldValueId, ObservationId, PersonId, SpeciesGroupId
 from pacha.shared_kernel.values import ArrivalKey
 
@@ -213,6 +213,8 @@ class Rule:  # pylint: disable=too-many-instance-attributes  # The rule's parts 
         sensitive: The parameters of a sensitive species' species field.
         learned: The figures of the calibration in force on this field; None until a calibration
             counts, and every answer then counts at its role's starting value.
+        individual_needs_expert: Whether an individual becomes Final only once an expert is among
+            those who agree on it (D-286).
     """
 
     target: Points
@@ -224,6 +226,7 @@ class Rule:  # pylint: disable=too-many-instance-attributes  # The rule's parts 
     sensitive: SensitiveRule
     answers_before_experts: int
     learned: LearnedPoints | None = None
+    individual_needs_expert: bool = True
 
     def __post_init__(self) -> None:
         """Refuse an answer that adds no point and a minimum under 1, which stop the vote.
@@ -279,6 +282,7 @@ class Rule:  # pylint: disable=too-many-instance-attributes  # The rule's parts 
                 experts=values.sensitive_species_experts,
                 annotators_beside_one_expert=values.annotators_beside_one_expert,
             ),
+            individual_needs_expert=values.individual_needs_expert,
         )
 
     def points_for(self, role: Role | None) -> Points:
@@ -331,6 +335,8 @@ class CountedAnswer:  # pylint: disable=too-many-instance-attributes  # The part
         on_hand: The experts and specialists that the organisation had when the answer arrived,
             which decide the waiver (D-947); None when PACHA does not know them, and then
             nothing is waived.
+        unknown_votes: Whether an unknown votes whatever her role. On an individual field it is
+            the answer «not identifiable», which is a vote and no flag (UC-02 V15.2, UC-48 V3).
     """
 
     answer: ObservationId
@@ -344,6 +350,7 @@ class CountedAnswer:  # pylint: disable=too-many-instance-attributes  # The part
     made_at: dt.datetime
     raised_by_hand: bool = False
     on_hand: ExpertsOnHand | None = None
+    unknown_votes: bool = False
 
 
 @dataclass(frozen=True)
@@ -838,7 +845,8 @@ def casts_vote(given: CountedAnswer) -> bool:
 
     A value votes, and so does not visible, which counts as a value (D-564). An expert's or a
     specialist's unknown votes too, so the experts' agreement can make the field Final as
-    unknown, while an annotator's unknown is a flag and no vote (D-249, D-748). An answer under
+    unknown, while an annotator's unknown is a flag and no vote (D-249, D-748), except on an
+    individual field, where it says «not identifiable» (UC-02 V15.2). An answer under
     a doubt gives no vote (D-292), nor does an answer whose author held no voting role. An
     answer that her first box opened names no value yet, so it gives no vote until she gives one
     (UC-02 V7.4).
@@ -853,7 +861,7 @@ def casts_vote(given: CountedAnswer) -> bool:
         return False
     if given.kind is AnswerKind.VALUE:
         return bool(given.values) or given.number is not None
-    return given.kind is AnswerKind.NOT_VISIBLE or given.role in EXPERT_ROLES
+    return given.kind is AnswerKind.NOT_VISIBLE or given.unknown_votes or given.role in EXPERT_ROLES
 
 
 def option_of(given: CountedAnswer) -> str:
@@ -868,24 +876,6 @@ def option_of(given: CountedAnswer) -> str:
     if given.kind is AnswerKind.VALUE:
         return _value_text(given.values)
     return given.kind.value
-
-
-def deciding_options(standings: Sequence[Standing]) -> tuple[OptionVote, ...]:
-    """Pick the options of the contest that holds a field's lead back, the leading option first.
-
-    The judge takes the smallest lead among a field's contests, so the contest that gives that
-    lead is the one whose options explain it; the first of two equal leads wins. A field of one
-    value per answer has a single contest, whose options are the ones the vote ranked (D-691).
-    A field that takes several values has one contest of present against absent for each value
-    (D-688), and the shown options are those of the value that leads by least.
-
-    Args:
-        standings: The standings of the field's contests, which the contest gave.
-
-    Returns:
-        The options of the contest with the smallest lead; none when nobody voted.
-    """
-    return min(standings, key=lambda standing: standing.lead).options
 
 
 def answer_points(
@@ -962,39 +952,3 @@ def _ballot(
 def _numbered(votes: Sequence[CountedAnswer]) -> list[tuple[CountedAnswer, float]]:
     # An answer of kind value to a number field always carries its number (Answer.read_values).
     return [(vote, vote.number) for vote in votes if vote.number is not None]
-
-
-def ahead_of(standings: Sequence[Standing]) -> tuple[float | None, frozenset[FieldValueId]]:
-    """Give the number or the values that a vote puts ahead on a field that is not Final.
-
-    A tie stays out (D-530), so a standing that leads by nothing gives no number and no value.
-    Where the answers differ in kind, the kinds vote first, and a tie there leaves the whole field
-    out, since its vote cannot tell whether the field shows values at all. A field that takes
-    several values votes each value on its own, so a tie leaves only that value out (D-688).
-
-    Args:
-        standings: The standings of the field's contests, the first of which votes first.
-
-    Returns:
-        The number ahead, or None, and the values ahead.
-    """
-    first = standings[0]
-    if first.option == AnswerKind.VALUE.value and first.lead == 0:
-        return None, frozenset()
-    leading = [standing for standing in standings if standing.lead > 0]
-    number = next((s.number for s in leading if s.number is not None), None)
-    return number, frozenset(value for standing in leading for value in standing.values)
-
-
-def final_kind_of(leader: str) -> FinalKind:
-    """Tell the kind with which a field becomes Final, from the option that leads it.
-
-    Args:
-        leader: The leading option: a kind of answer that names no value, or an answer's value.
-
-    Returns:
-        The kind «not visible» or «unknown» when that kind leads, and a value otherwise.
-    """
-    if leader in {AnswerKind.NOT_VISIBLE.value, AnswerKind.UNKNOWN.value}:
-        return FinalKind(leader)
-    return FinalKind.VALUE

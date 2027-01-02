@@ -2,9 +2,14 @@
 
 An individual belongs to one species. Once the animal is Final on another species, or an expert
 corrected its species to another one, an answer that names an individual of the old one stays in
-the history and counts no more (UC-18 V4, D-286, D-865). The rows keep the arrival verdict, so the
-answer counts again if the animal becomes Final on the individual's species. An expert who agrees
-with the species corrects nothing, so her answer takes no vote away (UC-18 V3).
+the history and counts no more (UC-18 V4, D-286, D-865). The row keeps the answer's own verdict,
+so the answer counts again if the animal becomes Final on the individual's species. An expert who
+agrees with the species corrects nothing, so her answer takes no vote away (UC-18 V3).
+
+The judge reads the condition when it marks the answers of an individual field
+(pacha.annotation.consensus.named_individuals), and every count of answers reads that mark. Only the
+note «species corrected» of the catalogue reads the condition itself, because the note also holds
+while the corrected species is Open (UC-49).
 """
 
 from typing import Final

@@ -21,7 +21,12 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     RecordId,
 )
-from pacha.shared_kernel.values import ArrivalKey, ClosedAssignment, ReopenedField
+from pacha.shared_kernel.values import (
+    ArrivalKey,
+    ClosedAssignment,
+    ReopenedField,
+    StoppedIndividualAnswers,
+)
 from pacha.shared_kernel.views import (
     AssignmentView,
     BackupView,
@@ -122,6 +127,17 @@ class AudienceFromViews:
             Each field that left Final through it (D-943).
         """
         return self._fields.reopened_by(as_of.record)
+
+    def stopped_individual_answers(self, as_of: ArrivalKey) -> tuple[StoppedIndividualAnswers, ...]:
+        """List the answers on an individual that a record stopped, with the authors to tell.
+
+        Args:
+            as_of: The arrival key of the record.
+
+        Returns:
+            Each individual field whose animal's species the record changed (UC-48 E2, E9).
+        """
+        return self._fields.individuals_stopped_by(as_of.record)
 
     def medium_name(self, media: MediaId, as_of: ArrivalKey) -> str | None:
         """Give the code of the sequence of a medium when a record sent the medium to repair.

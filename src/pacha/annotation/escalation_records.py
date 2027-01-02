@@ -50,6 +50,7 @@ from pacha.annotation.sequence_fields import (
 )
 from pacha.shared_kernel.enumerations import AssignmentKind, AssignmentState
 from pacha.shared_kernel.files import OwnFile, to_column
+from pacha.shared_kernel.given_answers import COUNTS_ONCE_FINAL
 from pacha.shared_kernel.identifiers import AssignmentId, FieldOfASequenceId, PersonId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.review_waits import STILL_WITH_ITS_HOLDER
@@ -172,11 +173,13 @@ def held_fields(
 # her computer another state than the others read (C52 of D-1079). A removal that counts deletes the
 # answer's rows when it arrives.
 _HER_ANSWERS: Final = (
-    "SELECT o.field_of_a_sequence AS field, o.arrived_at AS left_at"
+    "SELECT o.field_of_a_sequence AS field,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+    " o.arrived_at AS left_at"
     " FROM answer r JOIN observation o ON o.id = r.id JOIN assignment a ON a.id = r.assignment"
     " JOIN escalation_escalated_fields ef ON ef.escalation = r.assignment"
     " AND ef.field_of_a_sequence = o.field_of_a_sequence"
-    " WHERE r.assignment = ? AND r.counted = 1 AND r.classified_by = a.holder"
+    f" WHERE r.assignment = ? AND {COUNTS_ONCE_FINAL.format(answer='r')}"
+    " AND r.classified_by = a.holder"
 )
 
 # The fields of an escalation that left it by a later escalation of its holder that arrived and
@@ -196,9 +199,10 @@ _LEFT_BY_HER_ACT: Final = (
 def fields_left(connection: sqlite3.Connection, escalation: str) -> list[str]:
     """Give the fields of an escalation that its holder has not yet dealt with.
 
-    A field is left while its holder still holds it and no counted answer of hers covers it
-    (UC-19 E8.2). A later escalation of hers that still waits takes no field here, since the state
-    derives from the records that arrived (C52 of D-1079). The escalation closes once none is left.
+    A field is left while its holder still holds it and no answer of hers covers it, one that
+    counts or one that waits for the species of its animal (UC-19 E8.2, UC-48 E9). A later
+    escalation of hers that still waits takes no field here, since the state derives from the
+    records that arrived (C52 of D-1079). The escalation closes once none is left.
 
     Args:
         connection: The connection to Annotation's own file.

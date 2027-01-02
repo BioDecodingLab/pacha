@@ -58,6 +58,7 @@ class FieldEvidence:  # pylint: disable=too-many-instance-attributes  # One per 
             answers on its individual are left out of ``answers``.
         agreeing_answers: The agreeing answers that make a restricted field Final (D-955), or None
             for a field that every member reads, which votes by points.
+        waiting: The answers that wait for that species, in arrival order.
     """
 
     place: FieldPlace
@@ -69,6 +70,7 @@ class FieldEvidence:  # pylint: disable=too-many-instance-attributes  # One per 
     moves: tuple[OptionMove, ...] = ()
     waits_for_species: bool = False
     agreeing_answers: int | None = None
+    waiting: tuple[CountedAnswer, ...] = ()
 
     def judged(self, availability: Availability | None = None) -> FieldJudgement:
         """Judge the field from this evidence.
@@ -92,6 +94,10 @@ class FieldEvidence:  # pylint: disable=too-many-instance-attributes  # One per 
             moves=self.moves,
             availability=availability,
         )
+        if self.waits_for_species:
+            # A person's newer answer still replaces her earlier one while both wait (D-241).
+            _, superseded = current(self.waiting, self.not_counted)
+            judgement = replace(judgement, superseded=superseded)
         if self.agreeing_answers is None:
             return judgement
         return by_agreement(judgement, self.answers, self.agreeing_answers, self.moves)

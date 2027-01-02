@@ -62,6 +62,8 @@ class FieldHistory:
             field becomes Final. Every spell ends too when a flag, an answer coarser than its own
             group accepts or a sensitive species gives the reason instead, since one reason is
             enough.
+        to_confirm: The latest arrival from which an individual waited for the expert who
+            confirms it, until one agrees with the leading answer (D-286).
         reopened_by_expert: Whether an answer of an expert or a specialist took the field out of
             Final, which it has not reached again. Such a field waits for the other experts and
             takes no annotator, whichever reason the queue gives (D-943).
@@ -71,6 +73,7 @@ class FieldHistory:
     flag: Spell | None = None
     sensitive: Spell | None = None
     disagreement: Spell | None = None
+    to_confirm: Spell | None = None
     reopened_by_expert: bool = False
 
 
@@ -90,11 +93,14 @@ class Waits:
             number of annotators' answers that the rule sets (D-986), and for a field that an
             expert's or a specialist's answer took out of Final, until it is Final again (UC-19
             E7.1, D-943).
+        to_confirm: For an individual that annotators named and that no expert confirmed yet
+            (D-286, UC-48 pre).
     """
 
     flag: bool
     sensitive: bool
     disagreement: bool
+    to_confirm: bool = False
 
 
 @dataclass(frozen=True)
