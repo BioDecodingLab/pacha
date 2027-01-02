@@ -25,6 +25,7 @@ from typing import Final, NewType, Protocol
 
 import pacha_loops
 
+from pacha.annotation.consensus.counts import count_reach
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consensus.taxa import NO_ACCEPTED_RANKS, AcceptedRanks, SpeciesList
 from pacha.annotation.defaults import RuleValues
@@ -41,12 +42,11 @@ MILLIONTHS: Final = 1_000_000
 PEOPLE_OF_ROLE: Final[Mapping[Role | None, int]] = MappingProxyType(
     {Role.ANNOTATOR: 1, Role.EXPERT: 2, Role.SPECIALIST: 2}
 )
-"""How many people an answer counts for among those who agree: an expert or a specialist counts
-as two (D-691, D-786). A role missing here, such as the coordinator's, gives no vote."""
+"""How many people an answer counts for among those who agree (D-691, D-786). A role missing here,
+such as the coordinator's, gives no vote."""
 
 EXPERT_ROLES: Final = frozenset({Role.EXPERT, Role.SPECIALIST})
-"""The roles whose answer lifts the hold of a flag (D-246); a specialist answers as an expert
-(D-270)."""
+"""The roles whose answer lifts the hold of a flag, the specialist's too (D-246, D-270)."""
 
 PEOPLE_OF_AN_EXPERT: Final = PEOPLE_OF_ROLE[Role.EXPERT]
 """How many people an expert's or a specialist's answer counts for among those who agree."""
@@ -328,9 +328,10 @@ class CountedAnswer:  # pylint: disable=too-many-instance-attributes  # The part
         made_at: The trusted time at which she answered (D-371), which orders her answers.
         raised_by_hand: Whether she raised the count by hand for a group too large to box
             (UC-02 E5), which lets it agree within a tolerance (D-693).
-        on_hand: The experts and specialists that the organisation had when the answer arrived,
-            which decide the waiver (D-947); None when PACHA does not know them, and then
-            nothing is waived.
+        on_hand: The experts and specialists that the organisation had at its arrival, who decide
+            the waiver (D-947); None when PACHA does not know them, and then nothing is waived.
+        withdraws: Whether it ends its author's older answers to the field and is no answer itself,
+            as her blank on the field of an animal (D-241).
     """
 
     answer: ObservationId
@@ -344,6 +345,7 @@ class CountedAnswer:  # pylint: disable=too-many-instance-attributes  # The part
     made_at: dt.datetime
     raised_by_hand: bool = False
     on_hand: ExpertsOnHand | None = None
+    withdraws: bool = False
 
 
 @dataclass(frozen=True)
@@ -728,9 +730,8 @@ class ToleratedNumber:
         if not numbered:
             return [_NO_VOTE]
         median = weighted_median([(number, rule.points_of(v)) for v, number in numbered])
-        reach = max(1.0, rule.count_tolerance_share * median)
-        # A count from the tracks reaches nothing beyond its own number. The median is one of
-        # the counts, so at least the counts equal to it agree.
+        reach = count_reach(rule.count_tolerance_share, median)
+        # The median is one of the counts, so at least the counts equal to it agree.
         agrees = [
             abs(number - median) <= (reach if v.raised_by_hand else 0.0) for v, number in numbered
         ]
@@ -782,11 +783,9 @@ def current(
     """Keep each author's newest counted answer, which supersedes every earlier answer of hers.
 
     "Newer" follows the time at which she answered, so an answer written offline and sent last
-    stays the older one (UC-02 E12, D-241, D-371). Two answers with one write time order by the
-    arrival order that every computer shares, the later notary stamp and then the record's
-    identifier (D-694, D-1091). Her newest counted answer supersedes her earlier answers whether
-    they count or not. An answer that does not count supersedes nothing, since it takes no part
-    in the vote (D-370).
+    stays the older one (UC-02 E12, D-241, D-371). Two answers with one write time follow the
+    arrival order that every computer shares (D-694, D-1091). Her newest counted answer supersedes
+    her earlier ones, and one that withdraws leaves her none. An uncounted one ends none (D-370).
 
     Args:
         answers: The counted answers to one field.
@@ -797,8 +796,9 @@ def current(
     """
     counted = sorted(answers, key=_written_order)
     newest = {given.author: given for given in counted}
-    kept = sorted(newest.values(), key=lambda a: arrival_order(a.arrival))
-    replaced = {given.answer for given in counted} - {given.answer for given in kept}
+    standing = (given for given in newest.values() if not given.withdraws)
+    kept = sorted(standing, key=lambda a: arrival_order(a.arrival))
+    replaced = {given.answer for given in counted if given is not newest[given.author]}
     replaced.update(
         given.answer
         for given in not_counted

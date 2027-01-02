@@ -2,12 +2,10 @@
 
 Flow V5 lifts the mark «not public» from photos that show no person. A coordinator states that two
 photos show neither a person nor a vehicle, and PACHA refuses when an annotator's answer on their
-sequence holds a person, naming that answer (UC-11 V5.2). The world is Annotation's file with 96
-marks, as the scenario has them, because the lift and the query that names the answer are
-Annotation's operations. The first example, where the annotator answered blank, waits for the
-operation that records a blank answer, and the package for publication that the scenario then
-reads belongs to the export, which no task has built. ``uc_11.py`` hands this world the steps of V5
-and the steps of every other flow to the world of the export.
+sequence holds a person, naming that answer (UC-11 V5.2). The lift belongs to Annotation, and the
+package for publication that then takes the photos belongs to Publication, so the world is the
+export's own, with the two photos among 96 media that carry the mark. ``uc_11.py`` hands this
+world the steps of V5 and the steps of every other flow to the world of the export.
 """
 
 import re
@@ -22,12 +20,22 @@ import pytest
 
 from pacha.annotation.errors import AnswerHoldsPersonOrVehicle
 from pacha.shared_kernel.dtos import PersonOrVehicleAnswer
-from pacha.shared_kernel.enumerations import Role
+from pacha.shared_kernel.enumerations import ExportPurpose
 from pacha.shared_kernel.files import to_column
-from pacha.shared_kernel.identifiers import MediaId, ModelId, PersonId
+from pacha.shared_kernel.identifiers import MediaId, PersonId
 from tests.acceptance.steps.scenario import PENDING, Step
-from tests.support.annotation import PartitionWorld, wording_of
-from tests.support.answers import AnswerScene
+from tests.scenario_bindings.publication.season_photos import (
+    detect_person,
+    files_in,
+    import_photos,
+    land,
+    show_people,
+    take_photos,
+    write_package,
+)
+from tests.scenario_bindings.publication.uc_11_world import ExportWorld
+from tests.support.annotation import wording_of
+from tests.support.answers import AnswerScene, blank_answer
 from tests.support.scenario_worlds import digest_of, unknown_step
 
 _MINE: Final = frozenset({"V5"})
@@ -52,6 +60,10 @@ _STATED: Final = (
     "Greta, a coordinator, states that the 2 photos show neither a person nor a vehicle"
 )
 _NAMED: Final = "PACHA names that answer and lifts nothing"
+_LIFTED: Final = (
+    "PACHA lifts their mark not public, signed by Greta, and the package for publication now takes"
+    " their files, while the other 94 media showing people go in only as rows marked not public"
+)
 
 
 @dataclass
@@ -59,16 +71,18 @@ class LiftWorld:
     """The annotator's sequence of two photos, among 96 media that carry a mark not public.
 
     Attributes:
+        export: The export's three modules over one data folder.
         scene: The annotator's taken batch, whose sequence holds the two photos of the tree stump.
-        coordinator: Greta, who lifts the marks.
         refused: The answers that PACHA named when it refused a lift, one for each photo.
         before: The digest of the module's file before Greta stated her case.
+        package: The package for publication, which Greta writes once the marks are lifted.
     """
 
+    export: ExportWorld
     scene: AnswerScene
-    coordinator: PersonId
     refused: list[AnswerHoldsPersonOrVehicle] = field(default_factory=list)
     before: bytes = b""
+    package: Path | None = None
 
     @classmethod
     @contextmanager
@@ -81,15 +95,13 @@ class LiftWorld:
         Yields:
             The world.
         """
-        with PartitionWorld.open(folder) as world:
-            scene = AnswerScene.take(world)
-            world.media.orders[scene.sequence] = scene.media
-            coordinator = world.people.give(PersonId(uuid.uuid4()), Role.COORDINATOR)
-            yield cls(scene, coordinator)
+        with ExportWorld.open(folder) as export:
+            yield cls(export, take_photos(export, import_photos(export)))
 
     @property
-    def _photos(self) -> tuple[MediaId, ...]:
-        return self.scene.media[:_STUMP_PHOTOS]
+    def coordinator(self) -> PersonId:
+        """Greta, who lifts the marks."""
+        return self.export.coordinator
 
     def given(self, step: Step) -> None:
         """Build the state that a Given step states.
@@ -100,11 +112,12 @@ class LiftWorld:
         _refuse_other_flows(step)
         text = step.text
         if _SHOW_PEOPLE.fullmatch(text):
-            self._mark_media()
+            # The model marks the two photos of the stump, in a later step.
+            show_people(self.export, _MARKED - _STUMP_PHOTOS)
         elif text == _STUMP_STATION:
-            return  # The two photos are the first two media of the sequence, marked below.
+            return  # The two photos come from a card of the season's open station.
         elif text == _MODEL_ERRED:
-            self.scene.propose(self.scene.person, 0.9, ModelId(uuid.uuid4()))
+            detect_person(self.scene)
         elif (answered := _ANSWERED.fullmatch(text)) is not None:
             self._annotator_answers(answered["answer"])
         else:
@@ -120,11 +133,17 @@ class LiftWorld:
         if step.text != _STATED:
             self._unknown(step)
         self.before = self.snapshot()
-        for medium in self._photos:
+        for medium in self.scene.media:
             try:
                 self.scene.world.service.lift_not_public_mark(self.coordinator, medium)
             except AnswerHoldsPersonOrVehicle as refusal:
                 self.refused.append(refusal)
+        if not self.refused:
+            # A Then step only reads, so the package that it reads is written here.
+            land(self.scene)
+            self.package = write_package(
+                self.export, "publication", purpose=ExportPurpose.PUBLICATION
+            )
 
     def then(self, step: Step) -> bool:
         """Tell whether what a Then step states holds, reading the state through queries only.
@@ -136,12 +155,35 @@ class LiftWorld:
             True when it holds.
         """
         _refuse_other_flows(step)
-        if step.text != _NAMED:
+        if step.text not in {_NAMED, _LIFTED}:
             self._unknown(step)
         named = self.scene.world.service.get_answer_holding_person_or_vehicle(
-            self.coordinator, self._photos[0]
+            self.coordinator, self.scene.media[0]
         )
-        lifted = self.scene.world.rows("SELECT COUNT(*) FROM not_public_mark WHERE lifted = 1")
+        return self._lifted(named) if step.text == _LIFTED else self._refused(named)
+
+    def _lifted(self, named: PersonOrVehicleAnswer | None) -> bool:
+        assert self.package is not None, "the When step wrote the package"
+        signed = self.scene.world.rows("SELECT medium, lifted_by FROM not_public_mark WHERE lifted")
+        marked = {
+            MediaId(uuid.UUID(str(medium)))
+            for (medium,) in self.scene.world.rows(
+                "SELECT medium FROM not_public_mark WHERE lifted = 0"
+            )
+        }
+        carried = files_in(self.package)
+        return (
+            named is None
+            and {(str(medium), str(self.coordinator)) for medium in self.scene.media} <= set(signed)
+            and all(carried[medium] for medium in self.scene.media)
+            and len(marked) == _MARKED - _STUMP_PHOTOS
+            and not any(carried[medium] for medium in marked)
+        )
+
+    def _refused(self, named: PersonOrVehicleAnswer | None) -> bool:
+        lifted = self.scene.world.rows(
+            "SELECT COUNT(*) FROM not_public_mark WHERE lifted_by IS NOT NULL"
+        )
         return (
             isinstance(named, PersonOrVehicleAnswer)
             and named.author == self.scene.holder
@@ -153,33 +195,20 @@ class LiftWorld:
 
     def snapshot(self) -> bytes:
         """Digest the module's file and what the world's fakes kept."""
-        return digest_of(self.scene.world)
-
-    def _mark_media(self) -> None:
-        # The two photos of the stump and 94 other media carry a mark that nobody lifted.
-        media = [*self._photos, *(MediaId(uuid.uuid4()) for _ in range(_MARKED - _STUMP_PHOTOS))]
-        with self.scene.world.own.transaction() as connection:
-            connection.executemany(
-                "INSERT INTO not_public_mark (id, lifted, medium, lifted_by, set_by)"
-                " VALUES (?, 0, ?, NULL, ?)",
-                [(str(uuid.uuid4()), str(medium), str(uuid.uuid4())) for medium in media],
-            )
+        return digest_of(self.scene.world) + self.export.snapshot()
 
     def _annotator_answers(self, answer: str) -> None:
-        if answer == "blank":
-            pytest.skip(
-                f"{PENDING} UC-11 flow V5: a blank answer has no record yet, so"
-                " record_sequence_answers refuses the answer of the first example"
-            )
         scene = self.scene
-        with scene.world.own.transaction() as connection:
-            connection.execute(
-                "UPDATE field_value SET name = ? WHERE id = ?",
-                (to_column(wording_of("persona")), str(scene.person)),
-            )
-        scene.record(scene.answer(scene.chose(scene.person)))
-        # The batch, the take and the answer arrive in the order written, as the store has them.
-        scene.world.arrive(*(record for batch in scene.world.outbox.appended for record in batch))
+        if answer == "blank":
+            scene.record(blank_answer(scene.sequence))
+        else:
+            with scene.world.own.transaction() as connection:
+                connection.execute(
+                    "UPDATE field_value SET name = ? WHERE id = ?",
+                    (to_column(wording_of("persona")), str(scene.person)),
+                )
+            scene.record(scene.answer(scene.chose(scene.person)))
+        land(scene)
 
     def _unknown(self, step: Step) -> NoReturn:
         unknown_step("UC-11", step)

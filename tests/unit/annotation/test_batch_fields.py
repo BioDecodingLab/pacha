@@ -16,7 +16,7 @@ from hypothesis import strategies as st
 from pacha.annotation.batch_fields import FieldHistory, HistoryOf, asked_fields
 from pacha.shared_kernel.enumerations import FieldState
 from pacha.shared_kernel.identifiers import ObservationFieldId
-from pacha.shared_kernel.sequence_states import is_complete
+from pacha.shared_kernel.sequence_states import RowState, is_complete
 
 SPECIES = ObservationFieldId(uuid.UUID(int=1))
 TAIL = ObservationFieldId(uuid.UUID(int=2))
@@ -136,7 +136,8 @@ def test_a_history_refuses_dependencies_that_it_never_named() -> None:
 
 
 def test_thirty_of_a_hundred_sequences_are_complete_once_the_field_leaves() -> None:
-    species_final = [{SPECIES: [FieldState.FINAL]} if n < 30 else {} for n in range(100)]
+    final = RowState(FieldState.FINAL, final_blank=False)
+    species_final = [{SPECIES: [final]} if n < 30 else {} for n in range(100)]
     asked = asked_fields(frozenset({SPECIES, TAIL}), _reading({TAIL: _history(ended=True)}))
 
     complete = [is_complete(asked, states) for states in species_final]

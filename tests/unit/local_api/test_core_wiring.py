@@ -8,7 +8,7 @@ import pytest
 from pacha.annotation.subscriber import AnnotationSubscriber
 from pacha.local_api.core import WIRING, _subscribers
 from pacha.shared_kernel.files import Module
-from pacha.shared_kernel.views import ExchangeLogView, ModelsView, PeopleView
+from pacha.shared_kernel.views import AnswerView, ExchangeLogView, ModelsView, PeopleView
 
 
 def test_the_models_catch_up_before_annotation_reads_their_thresholds() -> None:
@@ -22,8 +22,9 @@ def test_the_models_catch_up_before_annotation_reads_their_thresholds() -> None:
 def test_the_core_hands_annotation_the_views_of_the_boxes_seen_and_of_the_exchanges(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    people, models, exchanges = (
-        create_autospec(view, instance=True) for view in (PeopleView, ModelsView, ExchangeLogView)
+    people, models, exchanges, answers = (
+        create_autospec(view, instance=True)
+        for view in (PeopleView, ModelsView, ExchangeLogView, AnswerView)
     )
     handed: list[tuple[object, ...]] = []
 
@@ -33,7 +34,7 @@ def test_the_core_hands_annotation_the_views_of_the_boxes_seen_and_of_the_exchan
 
     monkeypatch.setattr(AnnotationSubscriber, "reading_people", reading_people)
 
-    _subscribers(people, models, exchanges)
+    _subscribers(people, models, exchanges, answers)
 
     # Without the view of the models, a box of the detector that a person kept matches nobody's
     # box. Without the view of the exchanges, the report of an exchange lists no field.

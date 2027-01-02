@@ -730,9 +730,8 @@ class _Step:
 
 
 def _history(steps: Sequence[_Step]) -> FieldHistory:
-    # The spells follow the arrival order that every computer shares, so every computer that
-    # holds the same records finds the same arrival for each, whatever order it received them in
-    # (D-694, D-1091).
+    # The spells follow the arrival order that every computer shares, so all computers find the same
+    # arrival for each spell (D-694, D-1091).
     keys = [step.key for step in steps]
     waits = list(_waits(steps))
     final = latest_spell((step.key, step.ground is not None) for step in steps)
@@ -741,6 +740,7 @@ def _history(steps: Sequence[_Step]) -> FieldHistory:
         flag=latest_spell(zip(keys, (each.flag for each in waits), strict=True)),
         sensitive=latest_spell(zip(keys, (each.sensitive for each in waits), strict=True)),
         disagreement=latest_spell(zip(keys, (each.disagreement for each in waits), strict=True)),
+        disputed=latest_spell(zip(keys, (each.disputed for each in waits), strict=True)),
         reopened_by_expert=bool(steps) and steps[-1].reopened,
     )
 
@@ -749,12 +749,13 @@ def _waits(steps: Sequence[_Step]) -> Iterator[Waits]:
     finer_rank = FinerRankWait()
     for step in steps:
         reading = step.reading
+        disputed = Waits.for_the_blank_sweep(step.arrived.given, disputed=reading.disputed)
         if step.ground is not None:
-            # A Final field needs no expert any more, unless it became Final only because its
-            # expert was waived: it then waits for the first expert, still Final (D-731, D-251,
-            # D-273, UC-16 pre).
-            finer_rank = FinerRankWait()
-            yield Waits(step.waived.flag, step.waived.sensitive, disagreement=False)
+            # A Final field waits for an expert only where the rule waived one, or where an animal
+            # disputes a blank, which the blank sweep shows to an expert whatever the annotators
+            # answer (D-731, D-251, D-273, D-277, UC-02 V6, UC-16 pre).
+            finer_rank, waived = FinerRankWait(), step.waived
+            yield Waits(waived.flag, waived.sensitive, disagreement=False, disputed=disputed)
             continue
         # The finer rank goes to the experts even where the rule waives them (UC-37 main.1).
         finer_rank = finer_rank.after(
@@ -763,18 +764,17 @@ def _waits(steps: Sequence[_Step]) -> Iterator[Waits]:
             flagged=reading.flagged,
             coarser_answer=reading.coarser_answer,
         )
-        # One reason is enough, so the finer rank adds none where a sensitive species gave it. A
-        # flag, or an answer coarser than its group accepts, tells the expert more than the
-        # disagreement beside it. Three people who answer the genus alone disagree on nothing, so
-        # their species goes to the experts as after a flag (UC-02 V3).
+        # One reason is enough: a sensitive species, a disputed blank, a flag or a coarser answer
+        # silences the disagreement beside it. Three people who answer the genus alone disagree on
+        # nothing, so their species goes to the experts as after a flag (UC-02 V3).
         sent = reading.sent_to_experts
         for_doubt = finer_rank.flag or (finer_rank.coarser_answer and not finer_rank.disagreement)
         # A flag stands even after an expert answered (UC-06 V5).
         flag = reading.flag_stands or (for_doubt and not sent)
         disagreement = (finer_rank.disagreement or reading.unsettled or step.reopened) and not (
-            flag or sent
+            flag or sent or disputed
         )
-        yield Waits(flag, sensitive=sent, disagreement=disagreement)
+        yield Waits(flag, sensitive=sent, disagreement=disagreement, disputed=disputed)
 
 
 def judge(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One per kind of arrival.

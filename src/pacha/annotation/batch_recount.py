@@ -15,9 +15,9 @@ from collections.abc import Iterable
 from typing import Final
 
 from pacha.annotation.batch_fields import FieldHistory, HistoryOf, asked_fields
-from pacha.annotation.batch_records import refresh_sequences
+from pacha.annotation.batch_records import asked_by, refresh_sequences, states_of
 from pacha.annotation.consensus.review_queue import sequences_of
-from pacha.shared_kernel.enumerations import BatchState, FieldState, MembershipEnd
+from pacha.shared_kernel.enumerations import BatchState, MembershipEnd
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     BatchId,
@@ -55,20 +55,6 @@ _STAYS_OF_BATCH: Final = (
     " AND (m.held = 1 OR m.freed_because = ?) AND (?3 IS NULL OR m.sequence = ?3)"
     " ORDER BY m.sequence"
 )
-# A field or a removal that waits is on its author's computer alone, and a refused record creates
-# no field (D-370). A field therefore enters the sequence's state at its arrival, and the rows of
-# an ended track leave it at the arrival of that track's removal, as the screen reads the state
-# (C52 of D-1079).
-STATES_OF_SEQUENCE: Final = (
-    "SELECT s.id, s.field, s.state FROM field_of_a_sequence s WHERE s.sequence = ?"
-    " AND s.arrived_at IS NOT NULL"
-    " AND NOT EXISTS (SELECT 1 FROM removal_record r"
-    " WHERE r.removed = s.track AND r.arrived_at IS NOT NULL)"
-)
-"""Each row that decides whether a sequence is complete in a batch, with its field and its state.
-
-The rule page's preview reads the same rows, to tell which sequences a version would complete.
-"""
 
 
 def _recorded(connection: sqlite3.Connection, batch: BatchId) -> frozenset[ObservationFieldId]:
@@ -154,7 +140,7 @@ class AskedFieldRows:
 
     def _follow(self, batch: BatchId, history_of: HistoryOf) -> bool:
         asked = asked_fields(_recorded(self._connection, batch), history_of)
-        current = self._asked(batch)
+        current = asked_by(self._connection, batch)
         for field in sorted(current - asked, key=str):
             self._connection.execute(
                 "DELETE FROM annotation_batch_asked_fields"
@@ -169,22 +155,13 @@ class AskedFieldRows:
             )
         return asked != current
 
-    def _asked(self, batch: BatchId) -> frozenset[ObservationFieldId]:
-        return frozenset(
-            ObservationFieldId(uuid.UUID(str(row[0])))
-            for row in self._connection.execute(
-                "SELECT observation_field FROM annotation_batch_asked_fields"
-                " WHERE annotation_batch = ?",
-                (str(batch),),
-            )
-        )
-
 
 class CompleteSequences:
     """Frees the complete sequences of an open annotation batch whose fields changed.
 
     A sequence is complete when every field its batch asks is Final: answered, answered not
-    visible, or closed by the experts as not decidable (D-269, D-904). The batch frees it by
+    visible, or closed by the experts as not decidable (D-269, D-904). A Final blank spares the
+    fields that no answer describes, so they keep no sequence open (D-277). The batch frees it by
     ending its membership with the reason «complete», at the arrival of the record that made the
     batch judge again. The rule reads the fields that the batch asks and the states of the
     sequence now, so a sequence that stops being complete, because a change of dependencies asks
@@ -253,14 +230,7 @@ class CompleteSequences:
         # same holds for the records of the batch and of its stays, which _STAYS_OF_BATCH reads.
         if arrival is None:
             return
-        asked = frozenset(
-            ObservationFieldId(uuid.UUID(str(row[0])))
-            for row in self._connection.execute(
-                "SELECT observation_field FROM annotation_batch_asked_fields"
-                " WHERE annotation_batch = ?",
-                (str(batch),),
-            )
-        )
+        asked = asked_by(self._connection, batch)
         recorded = _recorded(self._connection, batch)
         # The sequences with a stay that this rule may end or give back: the ones the batch holds
         # and the ones it freed as complete.
@@ -270,7 +240,7 @@ class CompleteSequences:
         changed = False
         for membership, sequence, held, period in stays:
             leaves = asked != recorded and is_complete(
-                asked, self._states_of(SequenceId(uuid.UUID(str(sequence))))
+                asked, states_of(self._connection, SequenceId(uuid.UUID(str(sequence))))
             )
             if leaves and held:
                 self._end_stay(str(membership), json.loads(str(period)), arrival)
@@ -280,14 +250,6 @@ class CompleteSequences:
                 changed = True
         if changed:
             refresh_sequences(self._connection, RecordId(batch))
-
-    def _states_of(self, sequence: SequenceId) -> dict[ObservationFieldId, list[FieldState]]:
-        states: dict[ObservationFieldId, list[FieldState]] = {}
-        for _, field, state in self._connection.execute(STATES_OF_SEQUENCE, (str(sequence),)):
-            states.setdefault(ObservationFieldId(uuid.UUID(str(field))), []).append(
-                FieldState(str(state))
-            )
-        return states
 
     def _end_stay(self, membership: str, period: dict[str, object], arrival: ArrivalKey) -> None:
         # The period keeps its start and takes the arrival's stamp as its end (C54.period).

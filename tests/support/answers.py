@@ -438,6 +438,28 @@ def answer_on(sequence: SequenceId, track: TrackId, *given: FieldAnswer) -> Sequ
     )
 
 
+def blank_answer(sequence: SequenceId, *, setup: bool = False) -> SequenceAnswer:
+    """Write an answer that says that a sequence shows nothing, which names no track (UC-02 V6).
+
+    Args:
+        sequence: The sequence.
+        setup: Whether she also marks it as the setup of its camera (UC-02 V8.2).
+
+    Returns:
+        The answer.
+    """
+    return SequenceAnswer(
+        sequence=sequence,
+        track_answers=(),
+        blank=True,
+        marked_camera_setup=setup,
+        raised_counts=(),
+        comment=None,
+        time_on_screen=dt.timedelta(seconds=5),
+        second_look_confirmed=False,
+    )
+
+
 def unseen(observation_field: ObservationFieldId) -> FieldAnswer:
     """Give her answer «not visible» to a field, which counts as an answer (UC-02 main.3).
 

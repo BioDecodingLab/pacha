@@ -655,6 +655,42 @@ def test_the_preview_lists_a_sequence_that_the_accepted_rank_alone_completes(
     )
 
 
+def test_the_preview_spares_the_fields_without_a_row_of_a_sequence_that_is_final_as_blank(
+    organisation: AnsweredFields,
+) -> None:
+    rule, world = organisation.rule, organisation.world
+    cats = _two_cats(organisation)
+    holders = organisation.annotators(5)
+    asked = (FieldRole.SPECIES, FieldRole.OBSERVATION_TYPE, FieldRole.BEHAVIOUR)
+    held = organisation.held_batch(1, holders, asked)
+    (sequence,) = _split_vote(organisation, held, holders, *cats)
+    ((blank,),) = world.rows("SELECT id FROM field_value WHERE camtrap_term = 'blank'")
+    organisation.answered(
+        holders,
+        sequence=sequence,
+        value=FieldValueId(uuid.UUID(str(blank))),
+        role=FieldRole.OBSERVATION_TYPE,
+        batch=held,
+    )
+    small_cats = bare_parameters(accepted_ranks=(_small_cats(*cats),))
+
+    completing = world.service.get_rule_preview(rule.coordinator, small_cats).effect
+    world.service.update_consensus_rule(rule.coordinator, RuleVersionNumber(1), small_cats)
+    world.arrive(rule.written())
+    split = bare_parameters(
+        accepted_ranks=(_small_cats(cats[0], group=_formed(world, "Small cats")),)
+    )
+    reopening = world.service.get_rule_preview(rule.coordinator, split).effect
+
+    # Nobody answered the behaviour, and the Final blank spares it. The groups therefore decide
+    # alone, through the species, whether the sequence is complete.
+    done = [
+        [each.becomes_done for each in effect.sequences_done_changing]
+        for effect in (completing, reopening)
+    ]
+    assert done == [[True], [False]]
+
+
 def _unanswered_animal(world: PartitionWorld, field: ObservationFieldId) -> TrackId:
     # An animal of another sequence, with the row of one field that nobody answered.
     sequence = SequenceId(uuid.uuid4())

@@ -219,12 +219,6 @@ def test_a_field_kept_from_her_roles_needs_no_answer_from_her(scene: AnswerScene
     ) == [(str(scene.number),)]
 
 
-def test_a_blank_waits_for_its_task(scene: AnswerScene) -> None:
-    """A blank answer comes with the task of tracks and boxes, so it is refused, not lost."""
-    with pytest.raises(NotImplementedError):
-        scene.record(scene.answer().model_copy(update={"blank": True}))
-
-
 def test_an_answer_on_an_individual_waits_for_its_task_and_nothing_is_written(
     scene: AnswerScene,
 ) -> None:

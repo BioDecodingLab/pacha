@@ -39,6 +39,7 @@ from pacha.annotation.consensus.rule import (
     casts_vote,
     fixed_points,
 )
+from pacha.annotation.consensus.whole_answers import BLANKS_OF_SEQUENCE, IS_WITHDRAWN
 from pacha.annotation.held_boxes import HeldBoxes, frame_of, rectangle_of
 from pacha.annotation.ports import ModelReads
 from pacha.shared_kernel.dtos import BoxChange
@@ -65,15 +66,17 @@ _TRACKS: Final = (
 )
 # The counted answers on an animal that say something, in arrival order. An answer that her first
 # box opened names no value yet (UC-02 V7.4), and she may still be drawing. Her boxes therefore
-# wait for her first value, or the photos that she has not reached would count her as absent.
+# wait for her first value, or the photos that she has not reached would count her as absent. An
+# answer that her newer blank took the place of says nothing of the animal any more (D-241).
 _ANSWERS_ON_ANIMAL: Final = (
-    "SELECT a.id, a.classified_by, a.author_role, o.classification_timestamp"
+    f"WITH {BLANKS_OF_SEQUENCE}"  # noqa: S608  # nosec B608  # Joins constants only.
+    " SELECT a.id, a.classified_by, a.author_role, o.classification_timestamp"
     " FROM field_of_a_sequence f"
     " JOIN observation o ON o.field_of_a_sequence = f.id JOIN answer a ON a.id = o.id"
     " WHERE f.track = :track AND a.counted = 1 AND o.arrived_at IS NOT NULL"
     " AND (a.answer_kind <> :value OR o.number_value IS NOT NULL"
     "  OR EXISTS (SELECT 1 FROM observation_values v WHERE v.observation = o.id))"
-    " ORDER BY COALESCE(a.counted_later_at, o.arrived_at), a.id"
+    f" AND NOT {IS_WITHDRAWN} ORDER BY COALESCE(a.counted_later_at, o.arrived_at), a.id"
 )
 _FIELDS_ON_ANIMAL: Final = (
     "SELECT f.id FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
@@ -413,11 +416,18 @@ class VotedBoxes:
         Returns:
             The vote, or None for an animal without a counted answer that says something.
         """
-        answers = self._connection.execute(
-            _ANSWERS_ON_ANIMAL, {"track": str(track), "value": AnswerKind.VALUE.value}
-        ).fetchall()
         evidence = self._ruling_evidence(track, states)
-        if evidence is None or not answers or least_overlap is None:
+        if evidence is None or least_overlap is None:
+            return None
+        answers = self._connection.execute(
+            _ANSWERS_ON_ANIMAL,
+            {
+                "track": str(track),
+                "sequence": str(evidence.place.sequence),
+                "value": AnswerKind.VALUE.value,
+            },
+        ).fetchall()
+        if not answers:
             return None
         version = evidence.versions.newest()
         rule = version.rule

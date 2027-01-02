@@ -363,6 +363,19 @@ class DrawnDeer:
                 rows, place, (self.people[who], role), ARRIVED.format(second), value
             )
 
+    def type_by_hand(self, who: int, term: str, second: int) -> ObservationId:
+        """Let an annotator give the whole sequence a type, by the type's Camtrap DP term."""
+        world, kind = self.scene.world, self.scene.rules.field(FieldRole.OBSERVATION_TYPE)
+        ((value,),) = world.rows(
+            "SELECT id FROM field_value WHERE field = ? AND camtrap_term = ?", str(kind), term
+        )
+        field = FieldOfASequenceId(uuid.uuid4())
+        with world.by_hand():
+            insert_field_row(world.own.connection, field, (self.sequence, kind, None), "[]")
+        return self.answer_by_hand(
+            who, Role.ANNOTATOR, second, field=field, value=FieldValueId(uuid.UUID(str(value)))
+        )
+
     def calibration(
         self,
         reliabilities: Sequence[float],
@@ -656,6 +669,81 @@ def test_a_replaced_species_answer_asks_no_sensitive_target(tmp_path: Path) -> N
         kept = deer.lefts()
 
     # Three annotators bring 4.16 points, past the 2.94 of a deer and short of a cat's 4.60.
+    assert kept == [0.2]
+
+
+@pytest.mark.parametrize(
+    ("people", "whole", "seconds", "first"),
+    [  # When she answered the deer and then the whole sequence, and whose box stands.
+        # Two people remain after her blank, and the rule asks three.
+        (3, "blank", (0, 9), None),
+        (3, "animal", (0, 9), 0),
+        # Her answer on the deer came after the blank, and it holds as the last of the three.
+        (3, "blank", (9, 0), 1),
+        # Three people remain, and the box in force names the first of them, not her.
+        (4, "blank", (0, 9), 1),
+    ],
+)
+def test_a_person_whose_newest_answer_is_a_blank_votes_on_no_box(
+    tmp_path: Path, people: int, whole: str, seconds: tuple[int, int], first: int | None
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        deer = DrawnDeer.drawn(world, (0.2,) * people)
+        deer.change(
+            "UPDATE observation SET classification_timestamp = ?1, arrived_at = ?1 WHERE id = ?2",
+            ARRIVED.format(seconds[0]),
+            deer.answers[0],
+        )
+        deer.type_by_hand(0, whole, seconds[1])
+
+        world.arrive(deer.calibration(()))
+
+        rules = deer.scene.rules
+        asked = rules.parameters(ordinary_target=0.99, sensitive_target=0.995)
+        preview = world.service.get_rule_preview(rules.coordinator, asked)
+        assert deer.lefts() == ([] if first is None else [0.2])
+        # The effect of a stricter rule names the first answer behind each box that it takes away.
+        named = [each.observation for each in preview.effect.boxes_changing]
+        assert named == ([] if first is None else [deer.answers[first]])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE answer SET counted = 0 WHERE id = ?",
+        "UPDATE observation SET arrived_at = NULL WHERE id = ?",
+        (
+            "UPDATE observation SET classification_timestamp = '2029-11-30T00:00:00.000000+00:00'"
+            " WHERE id = ?"
+        ),
+        # Another track of the sequence shows nothing, and the deer still stands on its own.
+        (
+            "UPDATE field_of_a_sequence SET track = (SELECT id FROM track WHERE number = 2)"
+            " WHERE id = (SELECT field_of_a_sequence FROM observation WHERE id = ?)"
+        ),
+    ],
+    ids=["does not count", "waits for its arrival", "older, though it arrived last", "one track"],
+)
+def test_only_a_newer_blank_in_force_of_the_whole_sequence_ends_her_boxes(
+    tmp_path: Path, change: str
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        deer = DrawnDeer.drawn(world, (0.2, 0.2, 0.2))
+        deer.change(
+            "INSERT INTO track (id, number, kind, origin, sequence, arrived_at)"
+            " VALUES (?, 2, 'animal', 'drawn', ?, ?)",
+            uuid.uuid4(),
+            deer.sequence,
+            ARRIVED.format(0),
+        )
+        blank = deer.type_by_hand(0, "blank", 9)
+        deer.change(change, blank)
+
+        world.arrive(deer.calibration(()))
+
+        kept = deer.lefts()
+
+    # The rule asks three people, so the box stands only while the three hold it.
     assert kept == [0.2]
 
 

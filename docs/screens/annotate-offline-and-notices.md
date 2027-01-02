@@ -100,7 +100,6 @@ The following table names each difference from the frames and its reason:
 
 The following points stay open until a later task or a decision of the planner closes them ([D-1114](../decisions.md#how-the-coding-runs)):
 
-- The running core answers 501 to a blank and to `marked_camera_setup` until issue #1029 records both, so both end in the band «Esta parte de PACHA todavía no está construida.». Before a blank over proposals, `clear_proposals` removes the tracks that she drew, so they are gone although the core then refuses the blank.
 - The notice of a freeing or of a restricted field shows again when she opens the canvas later, since no operation records that she saw it. The reminder of an hour offline and the question on room show again too.
 - Ending her own batch and a completion by others share one core state. The screen tells them apart only while it stays open.
 - A notice carries no identifier. A second freeing with the same reason therefore opens no new dialog while the screen stays open.

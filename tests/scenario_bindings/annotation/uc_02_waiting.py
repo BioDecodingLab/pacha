@@ -7,7 +7,6 @@ A flow absent from the table waits for the task of its own operations (``_STEPS_
 from typing import Final
 
 WAITING: Final = {
-    "V8": "its package steps call export_package of Publication and analysis, still a skeleton",
     "V15": (
         "record_sequence_answers names the individual of a track, and the task A-INDIVIDUAL-RULE"
         " writes the clauses that keep it and that refuse one individual on two tracks"
@@ -16,10 +15,5 @@ WAITING: Final = {
         "no notice tells the other authors and the coordinators that a revised answer reopened a"
         " Final field, since the shell tells them only of excluded answers (D-943)"
     ),
-    "V6": (
-        "a blank answer has no record yet, so record_sequence_answers refuses the answer that"
-        " follows clear_proposals"
-    ),
-    "V12": "a blank answer has no record yet, so record_sequence_answers refuses it",
 }
 """The reason each other flow waits, by the flow's name."""

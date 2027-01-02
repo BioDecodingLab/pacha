@@ -6,9 +6,9 @@ joins the outbox and again when it arrives (pacha.shared_kernel.bus).
 """
 
 import itertools
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Self
 
 import peewee
 
@@ -21,11 +21,14 @@ from pacha.media.notes_for_shell import (
     CardMediumHandler,
 )
 from pacha.media.reactions import (
+    CHANGES_OF_ANSWERS,
     HOLDS,
     REFERENCE_DISTANCE,
     REFERENCE_PHOTO,
     TAKE,
     BroughtPhotoHandler,
+    CameraSetupHandler,
+    CameraSetupReads,
     ReferenceDistanceHandler,
     SequenceHoldHandler,
     TakeHandler,
@@ -47,6 +50,7 @@ from pacha.media.tables import (
     LostBackupPlaceRow,
     MediumInRepairRow,
     RowRecordRow,
+    SetupSequenceRow,
     TakenBatchRow,
 )
 from pacha.shared_kernel.bus import EVERY_ROW, DerivedRows, HandlerFactory, Subscriber
@@ -97,6 +101,7 @@ HANDLERS: Final[Mapping[str, HandlerFactory[OwnRows]]] = MappingProxyType(
 _DERIVED: Final[tuple[type[peewee.Model], ...]] = (
     *itertools.chain.from_iterable(TABLES_OF.values()),
     BroughtPhotoRow,
+    SetupSequenceRow,
     CoveredMediumRow,
     FileStateChangeRow,
     GoneMediumRow,
@@ -115,6 +120,16 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
 )
 
 
+def _reading(answers: CameraSetupReads) -> dict[str, HandlerFactory[OwnRows]]:
+    # Each of these records may change which answers are in force. An answer also holds its
+    # sequence, and a take is a row of Media's own, so the handler of each one runs first.
+    def over(record_type: str) -> HandlerFactory[OwnRows]:
+        first = HANDLERS.get(record_type)
+        return lambda own: CameraSetupHandler(own, answers, None if first is None else first(own))
+
+    return {record_type: over(record_type) for record_type in CHANGES_OF_ANSWERS}
+
+
 class MediaSubscriber:
     """Reacts to the records that Media subscribes to (D-1056).
 
@@ -127,13 +142,28 @@ class MediaSubscriber:
         subscriber: The shared kernel's subscriber, which the bus calls.
     """
 
-    def __init__(self, own: OwnRows) -> None:
+    def __init__(self, own: OwnRows, answers: CameraSetupReads | None = None) -> None:
         """Read the checkpoint and make the handlers of ``HANDLERS`` over the module's file.
 
         Args:
             own: The module's own file, open for writing.
+            answers: Annotation's view of the answers, which tells the sequences marked as a
+                camera setup (UC-02 V8.2), or None where no view is wired and no mark is read.
         """
-        self.subscriber: Final = Subscriber.over(Module.MEDIA, own, HANDLERS, REBUILT)
+        handlers = HANDLERS if answers is None else {**HANDLERS, **_reading(answers)}
+        self.subscriber: Final = Subscriber.over(Module.MEDIA, own, handlers, REBUILT)
+
+    @classmethod
+    def reading_answers(cls, answers: CameraSetupReads) -> Callable[[OwnRows], Self]:
+        """Give the maker of the subscriber that reads Annotation's answers.
+
+        Args:
+            answers: Annotation's view of the answers.
+
+        Returns:
+            The maker of the subscriber over the module's own file.
+        """
+        return lambda own: cls(own, answers)
 
     @property
     def checkpoint(self) -> ArrivalKey | None:

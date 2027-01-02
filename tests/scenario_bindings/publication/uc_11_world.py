@@ -25,6 +25,7 @@ from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.work import WorkApart
 from tests.support.annotation import PartitionWorld
+from tests.support.coordinators import FakeCoordinators
 from tests.support.export_fakes import FailingApart, FillingDrive
 from tests.support.export_scope import EAST, SURVEY, WEST, arrange_scope_state, media_view
 from tests.support.media_world import MediaWorld
@@ -103,18 +104,21 @@ class ExportWorld:  # pylint: disable=too-many-instance-attributes  # One per pa
             publication = stack.enter_context(
                 PublicationWorld.open(data, accepting=True, destination=destination, apart=apart)
             )
-            annotation = stack.enter_context(PartitionWorld.open(data))
+            coordinators = FakeCoordinators()
+            annotation = stack.enter_context(PartitionWorld.open(data, coordinators=coordinators))
             files = ModuleFiles(data)
             season = arrange_scope_state(files)
             publication.arrange_export()
             media.reads.scope_offsets = {EAST: OFFSET, WEST: OFFSET}
             for path in SEASON_MEDIA_PATHS:
                 media.store.copies[path] = b"a photo"
-            coordinator = publication.coordinator
             media.people.give(media.coordinator, Role.COORDINATOR)
-            annotation.people.give(coordinator, Role.COORDINATOR)
+            annotation.people.give(publication.coordinator, Role.COORDINATOR)
+            coordinators.coordinators.add(publication.coordinator)
             scope = ExportScope(surveys=frozenset({SURVEY}), deployments=frozenset(), period=None)
-            world = cls(publication, media, annotation, files, season, coordinator, scope)
+            world = cls(
+                publication, media, annotation, files, season, publication.coordinator, scope
+            )
             world.notes["apart"] = apart
             world.stack = stack
             yield world

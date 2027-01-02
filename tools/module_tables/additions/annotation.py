@@ -186,6 +186,21 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             ),
         ),
     ),
+    # Media reads the few marked answers at each record that may change one, among the hundreds of
+    # thousands of an organisation (QA-6).
+    Addition(
+        "answer",
+        "D-421 and D-1114: her answer on a sequence says whether the camera was being set up, and "
+        "no class diagram keeps the mark",
+        (
+            optional(
+                "marked_camera_setup",
+                "INTEGER",
+                "Optional[bool]: whether she marked a camera setup, or None for nothing said",
+            ),
+        ),
+        partial_indexes=(PartialIndex(("state",), '"marked_camera_setup" = 1'),),
+    ),
     Addition(
         "answer_blanking",
         "D-953, D-370 and D-1091: a coordinator's later version of an answer blanks its text in "
@@ -592,7 +607,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         "final_sequence",
         _FINAL_SEQUENCES,
         (
-            required("sequence", "TEXT", "SequenceId: its fields are all Final"),
+            required("sequence", "TEXT", "SequenceId: the sequence is complete"),
             required("organisation", "TEXT", "OrganisationId"),
         ),
         key=("sequence",),
@@ -603,7 +618,7 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         _FINAL_SEQUENCES,
         (
             required("survey", "TEXT", "SurveyId: an annotation batch of it held the sequence"),
-            required("sequence", "TEXT", "SequenceId: its fields are all Final"),
+            required("sequence", "TEXT", "SequenceId: the sequence is complete"),
         ),
         key=("survey", "sequence"),
         indexes=(("sequence",),),

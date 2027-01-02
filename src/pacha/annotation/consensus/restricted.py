@@ -251,6 +251,7 @@ def by_agreement(
                 flag=_ended(judgement.history.flag),
                 sensitive=_ended(judgement.history.sensitive),
                 disagreement=_ended(judgement.history.disagreement),
+                disputed=_ended(judgement.history.disputed),
             ),
         )
     # Each person's answer counts as one, an expert's and an annotator's alike.

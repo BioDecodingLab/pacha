@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final
 
+from pacha.annotation.consensus.whole_answers import BLANK_TERM
 from pacha.annotation.escalating import ArrivedProposal, HoldingEnd, SequenceEvidence
 from pacha.shared_kernel.enumerations import (
     AnswerState,
@@ -43,8 +44,6 @@ _ARRIVED_PROPOSALS: Final = (
     " WHERE o.arrived_at IS NOT NULL AND o.sequence IN (SELECT value FROM json_each(?))"
     " ORDER BY p.id"
 )
-# Camtrap DP's observation type of a blank, which a value of the organisation may carry (D-083).
-_BLANK_TERM: Final = "blank"
 
 # Each statement names the rows of the field's observation field in its sequence, one for each
 # animal, since a doubt names a sequence and a field, and the holdings and the escalations cover
@@ -201,7 +200,7 @@ class EscalationReads:
         named: dict[tuple[object, ...], set[FieldValueId]] = {}
         for *proposal, value, term in self._connection.execute(_ARRIVED_PROPOSALS, (listed,)):
             values = named.setdefault(tuple(proposal), set())
-            if value is not None and term != _BLANK_TERM:
+            if value is not None and term != BLANK_TERM:
                 values.add(FieldValueId(uuid.UUID(str(value))))
         return [
             ArrivedProposal(

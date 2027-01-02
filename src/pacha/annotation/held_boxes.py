@@ -11,10 +11,11 @@ import json
 import sqlite3
 import uuid
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Final
 
 from pacha.annotation.consensus.matching import Frame, Rectangle
+from pacha.annotation.consensus.whole_answers import BLANKS_OF_SEQUENCE, IS_WITHDRAWN
 from pacha.annotation.ports import ModelReads
 from pacha.annotation.shown_boxes import hidden_boxes
 from pacha.shared_kernel.enumerations import BoxKind
@@ -27,12 +28,15 @@ _OVERLAP_IN_FORCE: Final = (
 )
 # Who answered each track, as her records name it, and when her last answer on it arrived. An
 # answer that does not count, or that still waits, tells nothing about the animals (D-370).
+#
+# An answer that her newer blank took the place of says nothing of the animal either (D-241).
 _ANSWERED: Final = (
-    "SELECT f.track, a.classified_by, MAX(o.arrived_at) FROM observation o"
+    f"WITH {BLANKS_OF_SEQUENCE}"  # noqa: S608  # nosec B608  # Joins constants only.
+    " SELECT f.track, a.classified_by, MAX(o.arrived_at) FROM observation o"
     " JOIN answer a ON a.id = o.id"
     " JOIN field_of_a_sequence f ON f.id = COALESCE(o.named_field, o.field_of_a_sequence)"
-    " WHERE o.sequence = ? AND a.counted = 1 AND o.arrived_at IS NOT NULL"
-    " AND f.track IS NOT NULL GROUP BY f.track, a.classified_by"
+    " WHERE o.sequence = :sequence AND a.counted = 1 AND o.arrived_at IS NOT NULL"
+    f" AND f.track IS NOT NULL AND NOT {IS_WITHDRAWN} GROUP BY f.track, a.classified_by"
 )
 # The boxes of the answers that count, oldest first, so a later box of hers takes the place of an
 # earlier one on its frame (D-241). A box's identifier opens with the time when its author wrote it
@@ -42,10 +46,11 @@ _ANSWERED: Final = (
 # planner would choose. A plan that starts from the boxes reads every box of the file for each
 # sequence, and a change of the rule then misses its hour (QA-8).
 _BOXES_OF_PEOPLE: Final = (
-    "SELECT COALESCE(b.drawn_track, b.track), a.classified_by, b.kind, b.medium, b.instant, b.box"
-    " FROM observation o CROSS JOIN answer a ON a.id = o.id"
+    f"WITH {BLANKS_OF_SEQUENCE}"  # noqa: S608  # nosec B608  # Joins constants only.
+    " SELECT COALESCE(b.drawn_track, b.track), a.classified_by, b.kind, b.medium, b.instant, b.box,"
+    f" {IS_WITHDRAWN} FROM observation o CROSS JOIN answer a ON a.id = o.id"
     " CROSS JOIN bounding_box b ON b.observation = o.id"
-    " WHERE o.sequence = ? AND a.counted = 1"
+    " WHERE o.sequence = :sequence AND a.counted = 1"
     " AND b.arrived_at IS NOT NULL ORDER BY b.id"
 )
 # The boxes that the models hold on a track.
@@ -90,10 +95,11 @@ class HeldBoxes:
             sequence: The sequence.
 
         Returns:
-            The arrival of each person's last counted answer, by the track that her records name.
+            The arrival of each person's last counted answer, by the track that her records name. A
+            person who answered a blank since has none.
         """
         answered: defaultdict[TrackId, dict[PersonId, dt.datetime]] = defaultdict(dict)
-        for track, person, last in self._connection.execute(_ANSWERED, (str(sequence),)):
+        for track, person, last in self._connection.execute(_ANSWERED, {"sequence": str(sequence)}):
             answered[TrackId(uuid.UUID(str(track)))][PersonId(uuid.UUID(str(person)))] = (
                 dt.datetime.fromisoformat(str(last))
             )
@@ -104,6 +110,9 @@ class HeldBoxes:
     ) -> defaultdict[TrackId, dict[PersonId, dict[Frame, Rectangle]]]:
         """Give the boxes that each person placed, or that PACHA filled between hers.
 
+        Her newer blank ends the boxes that she placed before it. They hold again once she answers
+        the same animal, whose track still shows them (D-241).
+
         Args:
             sequence: The sequence.
 
@@ -112,19 +121,25 @@ class HeldBoxes:
         """
         placed: defaultdict[TrackId, dict[PersonId, dict[Frame, Rectangle]]] = defaultdict(dict)
         filled: defaultdict[TrackId, dict[PersonId, dict[Frame, Rectangle]]] = defaultdict(dict)
-        for track, person, kind, medium, instant, box in self._connection.execute(
-            _BOXES_OF_PEOPLE, (str(sequence),)
-        ):
+        for track, person, kind, frame, box in self._standing_boxes(sequence):
             kept = filled if kind == BoxKind.FILLED.value else placed
-            hers = kept[TrackId(uuid.UUID(str(track)))].setdefault(
-                PersonId(uuid.UUID(str(person))), {}
-            )
-            hers[frame_of(medium, instant)] = rectangle_of(box)
+            kept[track].setdefault(person, {})[frame] = box
         # A box that she placed says more than one that PACHA filled from hers.
         for track, people in filled.items():
             for person, frames in people.items():
                 placed[track][person] = {**frames, **placed[track].get(person, {})}
         return placed
+
+    def _standing_boxes(
+        self, sequence: SequenceId
+    ) -> Iterator[tuple[TrackId, PersonId, str, Frame, Rectangle]]:
+        rows = self._connection.execute(_BOXES_OF_PEOPLE, {"sequence": str(sequence)}).fetchall()
+        # Few sequences hold a blank, so the others need no second read.
+        answered = self.answered(sequence) if any(row[-1] for row in rows) else {}
+        for track, person, kind, medium, instant, box, withdrawn in rows:
+            drawn, author = TrackId(uuid.UUID(str(track))), PersonId(uuid.UUID(str(person)))
+            if not withdrawn or author in answered.get(drawn, {}):
+                yield drawn, author, str(kind), frame_of(medium, instant), rectangle_of(box)
 
     def on_detected(
         self,

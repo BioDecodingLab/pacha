@@ -322,31 +322,45 @@ class FieldNeeds:
         """
         rows = self._connection.execute(_ROWS_OF_SEQUENCES, (str(batch),))
         for sequence, asked in groupby(rows, key=itemgetter(0)):
-            yield from self._of_sequence(str(sequence), [each[1:] for each in asked])
+            fields = [
+                (str(field), None if row is None else str(row), state)
+                for _, field, row, state in asked
+            ]
+            yield from self._of_sequence(str(sequence), fields)
 
     def _of_sequence(
-        self, sequence: str, asked: list[tuple[object, ...]]
+        self, sequence: str, asked: list[tuple[str, str | None, object]]
     ) -> Iterator[PeopleNeed | None]:
         answers = self._answers_on(sequence)
-        # People who all call a sequence blank give its other fields no row, since a blank has no
-        # animal to describe. On any other sequence, a field with no row is one that nobody
-        # answered yet, and it takes as many people as the rule asks of such a field (D-269).
-        spared = any(row is None for _, row, _ in asked) and self._shows_no_animal(sequence)
-        for field, row, state in asked:
-            takes_people = not spared if row is None else self._may_be_open(state)
-            if takes_people:
-                yield self._annotators_on(str(field), None if row is None else str(row), answers)
+        # The rows that may still take people, with None for a field that has no row.
+        readings = {
+            row: None if row is None else self._read(row)
+            for _, row, state in asked
+            if row is None or self._may_be_open(state)
+        }
+        # People who all call a sequence blank leave its other fields without an answer, since a
+        # blank has no animal to describe (D-277). A row whose answers a blank or a discard ended is
+        # one of them. On any other sequence, a field without an answer takes as many people as the
+        # rule asks of a field that nobody answered yet (D-269).
+        empty = {
+            row
+            for row, reading in readings.items()
+            if row is None or (reading is not None and _is_unanswered(reading))
+        }
+        spared = empty if empty and self._shows_no_animal(sequence) else frozenset()
+        for field, row, _ in asked:
+            if row in readings and row not in spared:
+                yield self._annotators_on(field, row, readings[row], answers)
             elif self._closed_too:
                 yield PeopleNeed(0, frozenset(given.author for given in answers))
 
     def _annotators_on(
-        self, field: str, row: str | None, answers: list[_Given]
+        self, field: str, row: str | None, reading: FieldReading | None, answers: list[_Given]
     ) -> PeopleNeed | None:
         answered_by = frozenset(given.author for given in answers if given.field == field)
         if row is None:
             judged = self._judge_without_row(field)
             return None if judged is None else PeopleNeed(judged.more_annotators, answered_by)
-        reading = self._read(row)
         if reading is None:
             return None
         need = PeopleNeed(reading.judgement.more_annotators, answered_by)
@@ -412,12 +426,12 @@ class FieldNeeds:
         return self._without_row[field]
 
     def _shows_no_animal(self, sequence: str) -> bool:
-        # One animal is enough to leave something to describe, and so is a type without a vote.
+        # One animal is enough to leave something to describe, and so is a type whose votes put
+        # nothing ahead. A type without an answer in force shows nothing, as in ``is_complete``.
         types = self._connection.execute(_TYPES_OF_SEQUENCE, (sequence,)).fetchall()
         readings = [self._read(str(row)) for (row,) in types]
-        return bool(readings) and all(
-            reading is not None and reading.blank_ahead for reading in readings
-        )
+        answered = [each for each in readings if each is None or not _is_unanswered(each)]
+        return bool(answered) and all(each is not None and each.blank_ahead for each in answered)
 
     def _answers_on(self, sequence: str) -> list[_Given]:
         rows = self._connection.execute(_ANSWERS_ON_SEQUENCE, (sequence, AnswerState.CURRENT.value))
@@ -426,3 +440,7 @@ class FieldNeeds:
             for field, row, answer, author, counts in rows
             if ObservationId(uuid.UUID(str(answer))) not in self._discarded
         ]
+
+
+def _is_unanswered(reading: FieldReading) -> bool:
+    return reading.judgement.state is FieldState.UNANNOTATED

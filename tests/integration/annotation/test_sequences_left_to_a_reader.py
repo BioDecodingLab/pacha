@@ -16,7 +16,7 @@ from pacha.annotation.sequence_fields import field_identifier, insert_field_row
 from pacha.shared_kernel.enumerations import FieldReaders, FieldState, ReviewReason, Role
 from pacha.shared_kernel.field_reading import sequences_left_to
 from pacha.shared_kernel.files import Module, to_column
-from pacha.shared_kernel.identifiers import SequenceId, TrackId
+from pacha.shared_kernel.identifiers import FieldOfASequenceId, SequenceId, TrackId
 from pacha.shared_kernel.views import OwnerFile
 from tests.support.annotation import PartitionWorld
 from tests.support.consensus import FakeExperts, FoundedBatch, Voter, open_track
@@ -158,6 +158,88 @@ def _an_expert_reopened_every_field(scene: _Scene) -> None:
     scene.change("UPDATE field_of_a_sequence SET state = ?, reopened_by_expert = 1", "Open")
 
 
+def _no_answer_on_the_animal_stands(scene: _Scene) -> None:
+    scene.change("UPDATE field_of_a_sequence SET state = ?", FieldState.UNANNOTATED.value)
+
+
+def _type_is_final(scene: _Scene, row: FieldOfASequenceId, *, blank: bool) -> None:
+    scene.change(
+        "UPDATE field_of_a_sequence SET state = ?, final_blank = ? WHERE id = ?",
+        FieldState.FINAL.value,
+        blank,
+        str(row),
+    )
+
+
+def _the_whole_sequence_is_a_blank(scene: _Scene) -> None:
+    sequence, field = scene.batch.sequence, scene.batch.kinds[0]
+    row = field_identifier(sequence, field, None)
+    with scene.batch.world.own.transaction() as connection:
+        insert_field_row(connection, row, (sequence, field, None), "[]")
+    _type_is_final(scene, row, blank=True)
+
+
+def _the_sequence_is_final_as_blank(scene: _Scene) -> None:
+    _no_answer_on_the_animal_stands(scene)
+    _the_whole_sequence_is_a_blank(scene)
+
+
+def _an_animal_stands_beside_the_final_blank(scene: _Scene) -> None:
+    # The rows of the animal hold another person's answer, so they stay Open.
+    _the_whole_sequence_is_a_blank(scene)
+
+
+def _an_animal_is_final_beside_the_blank(scene: _Scene) -> None:
+    # Nobody answered the behaviour of an animal whose type is Final.
+    _no_answer_on_the_animal_stands(scene)
+    _type_is_final(scene, scene.batch.kind_row, blank=False)
+    _the_whole_sequence_is_a_blank(scene)
+
+
+def _a_final_animal_was_removed_beside_the_blank(scene: _Scene) -> None:
+    _an_animal_is_final_beside_the_blank(scene)
+    _remove(scene, scene.batch.track)
+
+
+def _only_a_removed_track_was_final_as_blank(scene: _Scene) -> None:
+    _no_answer_on_the_animal_stands(scene)
+    _type_is_final(scene, scene.batch.kind_row, blank=True)
+    _remove(scene, scene.batch.track)
+
+
+def _only_the_behaviour_is_answered_beside_the_blank(scene: _Scene) -> None:
+    # A coordinator discarded the type alone, so the answer on the behaviour stands.
+    scene.change(
+        "UPDATE field_of_a_sequence SET state = ? WHERE id = ?",
+        FieldState.UNANNOTATED.value,
+        str(scene.batch.kind_row),
+    )
+    _the_whole_sequence_is_a_blank(scene)
+
+
+def _only_a_behaviour_closed_to_her_is_answered_beside_the_blank(scene: _Scene) -> None:
+    _only_the_behaviour_is_answered_beside_the_blank(scene)
+    scene.change(
+        "UPDATE observation_field SET readers = ? WHERE id = ?",
+        FieldReaders.COORDINATORS_ONLY.value,
+        str(scene.batch.behaviours[0]),
+    )
+
+
+def _the_behaviour_is_final_beside_the_blank(scene: _Scene) -> None:
+    _only_the_behaviour_is_answered_beside_the_blank(scene)
+    scene.change(
+        "UPDATE field_of_a_sequence SET state = ? WHERE field = ?",
+        FieldState.FINAL.value,
+        str(scene.batch.behaviours[0]),
+    )
+
+
+def _the_answered_behaviour_is_of_a_removed_animal(scene: _Scene) -> None:
+    _only_the_behaviour_is_answered_beside_the_blank(scene)
+    _remove(scene, scene.batch.track)
+
+
 def _the_field_has_no_row_yet(scene: _Scene) -> None:
     scene.change("DELETE FROM observation_field")
 
@@ -282,6 +364,15 @@ def _every_field_is_flagged(scene: _Scene) -> None:
         (_the_only_animal_with_rows_is_removed, True),
         (_a_removed_animal_waits_for_the_experts, True),
         (_an_expert_reopened_every_field, True),
+        (_the_sequence_is_final_as_blank, False),
+        (_an_animal_stands_beside_the_final_blank, True),
+        (_an_animal_is_final_beside_the_blank, True),
+        (_a_final_animal_was_removed_beside_the_blank, False),
+        (_only_a_removed_track_was_final_as_blank, True),
+        (_only_the_behaviour_is_answered_beside_the_blank, True),
+        (_only_a_behaviour_closed_to_her_is_answered_beside_the_blank, False),
+        (_the_behaviour_is_final_beside_the_blank, False),
+        (_the_answered_behaviour_is_of_a_removed_animal, False),
         (_the_field_has_no_row_yet, True),
         (_Scene.she_answers, False),
         (_her_answer_is_discarded, True),

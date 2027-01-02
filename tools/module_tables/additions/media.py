@@ -295,6 +295,20 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         key=("record",),
         indexes=(("row",),),
     ),
+    # Annotation alone knows which answers count, so Media keeps the sequences that its view names
+    # and offers their photos as control photos (UC-02 V8.2, UC-14 E4.1).
+    Addition(
+        "setup_sequence",
+        "sequence of a camera setup (D-421)",
+        (
+            required(
+                "sequence",
+                "TEXT",
+                "SequenceId: a sequence that an answer in force marks as a camera setup",
+            ),
+        ),
+        key=("sequence",),
+    ),
     # The check of the cloud store marks a medium unverified on the computer that finds it
     # altered or missing, and no record carries the mark (UC-10 E20.2). This computer
     # alone keeps the finding, so a rebuild from the record files leaves it, and the next

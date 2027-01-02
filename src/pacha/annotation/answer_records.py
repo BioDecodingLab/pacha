@@ -159,10 +159,10 @@ class _AnswerBody(_Body):
     # Only an expert's answer on the individual field names an individual or picks views.
     named_individual: IndividualId | None = None
     picked_views: tuple[MediaId, ...] = ()
-    # An answer on an individual written before this key existed marks no flank (D-1093).
+    # An answer written before these keys existed marks no flank and no camera setup (D-1093).
     view_flanks: tuple[_ViewFlankBody, ...] = ()
-    # The two parts that name the field beside the sequence; an answer on the whole sequence has no
-    # track.
+    marked_camera_setup: bool | None = None
+    # The two parts that name the field beside the sequence; a blank covers no track.
     field: ObservationFieldId | None = None
     track: TrackId | None = None
 
@@ -635,8 +635,8 @@ class AnswerHandler:
             "INSERT OR IGNORE INTO answer (id, answer_kind, flagged, comment, time_taken,"
             " time_estimated, author_role, not_counted_reason, counted_later_at, counted,"
             " accepted_proposal, reply_opened_at, locked, not_blind, blanked, state,"
-            " classified_by, picked_views, assignment, accepted_from)"
-            " VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, NULL, ?, ?, 0, ?, ?, ?, ?, ?)",
+            " classified_by, picked_views, assignment, accepted_from, marked_camera_setup)"
+            " VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 0, ?, NULL, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
             (
                 answer,
                 body.answer_kind.value,
@@ -664,6 +664,7 @@ class AnswerHandler:
                 # holds the whole answer and no other row says which model each accepted value
                 # came from (UC-02 V5.4, D-265).
                 to_column(frozenset(body.accepted_from)),
+                body.marked_camera_setup,
             ),
         )
         self._connection.executemany(

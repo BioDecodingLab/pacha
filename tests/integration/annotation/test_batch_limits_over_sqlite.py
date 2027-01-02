@@ -279,19 +279,23 @@ def test_a_holder_whose_one_animal_was_removed_answers_its_sequence_no_more(
     assert people_still_allowed(batch) == 3
 
 
-def _type_is_final(batch: FoundedBatch, sequence: SequenceId) -> None:
-    track = add_animal(batch.world, sequence, (batch.kinds[0],))
-    _end_vote(batch.world, _row_of(batch.world, track, batch.kinds[0]))
-
-
 def _agree(world: PartitionWorld, row: FieldOfASequenceId, value: FieldValueId, *, by: int) -> None:
     for _ in range(by):
         seed_vote(world, PersonId(uuid.uuid4()), value, role=Role.ANNOTATOR, row=row)
 
 
-def _two_agree_on_the_type(batch: FoundedBatch, sequence: SequenceId) -> None:
+def _agree_on_the_type(batch: FoundedBatch, sequence: SequenceId, *, by: int) -> FieldOfASequenceId:
     row = _row_of(batch.world, add_animal(batch.world, sequence, (batch.kinds[0],)), batch.kinds[0])
-    _agree(batch.world, row, batch.kinds[1]["Animal"], by=2)
+    _agree(batch.world, row, batch.kinds[1]["Animal"], by=by)
+    return row
+
+
+def _two_agree_on_the_type(batch: FoundedBatch, sequence: SequenceId) -> None:
+    _agree_on_the_type(batch, sequence, by=2)
+
+
+def _type_is_final(batch: FoundedBatch, sequence: SequenceId) -> None:
+    _end_vote(batch.world, _agree_on_the_type(batch, sequence, by=3))
 
 
 def _blank_is_final(batch: FoundedBatch, sequence: SequenceId) -> None:

@@ -99,6 +99,7 @@ from pacha.shared_kernel.services import (
     TypeFolderRule,
 )
 from pacha.shared_kernel.views import (
+    AnswerView,
     ExchangeLogView,
     ModelsView,
     OwnerFile,
@@ -215,7 +216,7 @@ box under the old threshold, and one that received them in two exchanges under t
 
 
 def _subscribers(
-    people: PeopleView, models: ModelsView, exchanges: ExchangeLogView
+    people: PeopleView, models: ModelsView, exchanges: ExchangeLogView, answers: AnswerView
 ) -> dict[Module, Callable[[Any], HoldsSubscriber]]:
     """Give the maker of every subscriber but the Desktop shell's, in the order of ``WIRING``.
 
@@ -235,6 +236,8 @@ def _subscribers(
         people: The read-only view of Synchronisation and membership's people.
         models: The read-only view of Models and datasets.
         exchanges: The read-only view of Synchronisation and membership's exchange log.
+        answers: The read-only view of Annotation's answers, from which Media reads the camera
+            setups. ``WIRING`` puts Annotation before Media, so the view is current by then.
 
     Returns:
         One maker per module of ``WIRING`` but the shell, whose maker ``_subscribe`` takes.
@@ -247,6 +250,7 @@ def _subscribers(
     return makers | {
         Module.ANNOTATION: AnnotationSubscriber.reading_people(people, models, exchanges),
         Module.MODELS: ModelsSubscriber.reading_people(people),
+        Module.MEDIA: MediaSubscriber.reading_answers(answers),
         Module.FIELD_REGISTER: FieldRegisterSubscriber.reading_people(people),
     }
 
@@ -676,9 +680,10 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
             # The bus reads the history from Synchronisation's own file (D-1057, D-1091).
             bus = _bus_of(signed.ports, signed.exchange, files[Module.SYNCHRONISATION], outbox)
             # Annotation asks for the exchange of every record it judges, and a replay hands it a
-            # season's records again, so the file of the exchanges opens once for all of them. The
-            # audience of the shell's notices reads Annotation's file the same way. Each connection
-            # closes before the module that owns the file closes it.
+            # season's records again, so the file of the exchanges opens once for all of them. Media
+            # asks for the camera setup of every answer, and the audience of the shell's notices
+            # reads Annotation's file, in the same way. Each connection closes before the module
+            # that owns the file closes it.
             _subscribe(
                 bus,
                 files,
@@ -689,6 +694,9 @@ class Core:  # pylint: disable=too-many-instance-attributes  # One per part that
                         closing.enter_context(
                             OwnerFile.of(folder, Module.SYNCHRONISATION).held_open()
                         )
+                    ),
+                    AnswerView(
+                        closing.enter_context(OwnerFile.of(folder, Module.ANNOTATION).held_open())
                     ),
                 ),
                 closing.enter_context(shell_subscriber(folder, people, outbox)),

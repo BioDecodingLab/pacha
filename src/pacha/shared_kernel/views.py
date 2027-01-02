@@ -198,7 +198,7 @@ from pacha.shared_kernel.records import (
 )
 from pacha.shared_kernel.review_waits import sequences_left_to_review
 from pacha.shared_kernel.role_grants import role_grant_at, role_was_given
-from pacha.shared_kernel.sequence_states import field_state, sequence_state
+from pacha.shared_kernel.sequence_states import RowState, field_state, sequence_state
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.setting_chains import Change, SettingKind, standing_changes
 from pacha.shared_kernel.values import (
@@ -1174,11 +1174,36 @@ _ANSWERS_IN_FORCE: Final = (
 )
 
 
+# A person's newest answer that says whether the camera was being set up speaks for her, and an
+# answer that waits, was replaced or lost its count marks nothing (D-370, D-421, D-521).
+_MARKS_A_SETUP: Final = (
+    "a.marked_camera_setup = 1 AND a.state = ?1 AND a.counted = 1"
+    " AND o.arrived_at IS NOT NULL AND NOT EXISTS ("
+    "SELECT 1 FROM field_of_a_sequence g JOIN observation p ON p.field_of_a_sequence = g.id"
+    " JOIN answer b ON b.id = p.id WHERE g.sequence = f.sequence"
+    " AND b.classified_by = a.classified_by AND b.marked_camera_setup = 0"
+    " AND b.state = ?1 AND b.counted = 1 AND p.arrived_at IS NOT NULL"
+    " AND p.classification_timestamp > o.classification_timestamp)"
+)
+_CAMERA_SETUPS: Final = (
+    "SELECT DISTINCT f.sequence"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " FROM answer a JOIN observation o ON o.id = a.id"
+    f" JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence WHERE {_MARKS_A_SETUP}"
+)
+# CROSS JOIN fixes the order from the sequence on. A plan that starts from the marked answers reads
+# every mark of the organisation for each answer of a replay.
+_IS_A_CAMERA_SETUP: Final = (
+    "SELECT 1 FROM field_of_a_sequence f"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " CROSS JOIN observation o ON o.field_of_a_sequence = f.id CROSS JOIN answer a ON a.id = o.id"
+    f" WHERE f.sequence = ?2 AND {_MARKS_A_SETUP} LIMIT 1"
+)
+
+
 class AnswerView(ReadOnlyView):
     """A read-only view of the data that another module owns.
 
-    The following modules read AnswerView: Field register; Models and datasets; Publication and
-    analysis; Synchronisation and membership. Each method reads the owner's SQLite file, opened
+    The following modules read AnswerView: Field register; Media; Models and datasets; Publication
+    and analysis; Synchronisation and membership. Each method reads the owner's SQLite file, opened
     read-only, and never writes it (D-1038, D-1057).
     """
 
@@ -1218,6 +1243,33 @@ class AnswerView(ReadOnlyView):
         Steps that call it: list_correction_groups 2.
         """
         raise NotImplementedError
+
+    def sequences_of_camera_setup(self) -> frozenset[SequenceId]:
+        """Name the sequences that a person's answer in force marks as the setup of a camera.
+
+        Media offers their files as control photos (UC-02 V8.2, UC-14 E4.1). Annotation alone knows
+        which answers count, so Media asks this view at each record that may change several of them
+        (D-1057).
+
+        Returns:
+            The sequences that a current and counted answer marks.
+        """
+        rows = self._owner_file.rows(_CAMERA_SETUPS, (AnswerState.CURRENT.value,))
+        return frozenset(SequenceId(UUID(str(sequence))) for (sequence,) in rows)
+
+    def is_camera_setup(self, sequence: SequenceId) -> bool:
+        """Tell whether a person's answer in force marks one sequence as the setup of a camera.
+
+        Media asks it at each answer, which changes the mark of its own sequence alone (D-1057).
+
+        Args:
+            sequence: The sequence.
+
+        Returns:
+            True when ``sequences_of_camera_setup`` names the sequence.
+        """
+        marked = (AnswerState.CURRENT.value, str(sequence))
+        return bool(self._owner_file.rows(_IS_A_CAMERA_SETUP, marked))
 
     def answer_count(self, sequences: collections.abc.Collection[SequenceId]) -> int:
         """Count the answers in force on some sequences, which a deletion stops counting (UC-13 E3).
@@ -3052,11 +3104,11 @@ Annotation's draw of the random check joins the same tables, so both agree on wh
 # What a sequence's state follows from, one row for each state of a field and one, without a state,
 # for each field that a batch asks. One statement reads both, so they show the same moment.
 _STATES_AND_ASKED_FIELDS: Final = (
-    "SELECT f.sequence, f.field, f.state"  # noqa: S608  # nosec B608  # Joins a constant only.
+    "SELECT f.sequence, f.field, f.state, f.final_blank"  # noqa: S608  # nosec B608  # Joins a constant only.
     " FROM field_of_a_sequence f"
     f" WHERE f.sequence IN (SELECT value FROM json_each(?)) AND {FIELD_IN_FORCE}"
     " UNION ALL"
-    f" SELECT m.sequence, q.observation_field, NULL FROM {FIELDS_ASKED}"
+    f" SELECT m.sequence, q.observation_field, NULL, NULL FROM {FIELDS_ASKED}"
     " WHERE m.sequence IN (SELECT value FROM json_each(?))"
 )
 
@@ -3090,15 +3142,15 @@ class FieldOfASequenceView(ReadOnlyView):
         """
         listed = identifier_list(sequences)
         rows = self._owner_file.rows(_STATES_AND_ASKED_FIELDS, (listed, listed))
-        states: dict[str, dict[ObservationFieldId, list[FieldState]]] = {}
+        states: dict[str, dict[ObservationFieldId, list[RowState]]] = {}
         asked: dict[str, set[ObservationFieldId]] = {}
-        for sequence, named, state in rows:
+        for sequence, named, state, blank in rows:
             field = ObservationFieldId(UUID(str(named)))
             if state is None:
                 asked.setdefault(str(sequence), set()).add(field)
             else:
                 rows_of_field = states.setdefault(str(sequence), {}).setdefault(field, [])
-                rows_of_field.append(FieldState(str(state)))
+                rows_of_field.append(RowState(FieldState(str(state)), final_blank=bool(blank)))
         counts = Counter(
             sequence_state(asked.get(sequence, set()), states.get(sequence, {}))
             for sequence in map(str, sequences)

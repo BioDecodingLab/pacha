@@ -39,7 +39,13 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
-from pacha.shared_kernel.views import DatasetVersionView, ExchangeLogView, ModelsView, OwnerFile
+from pacha.shared_kernel.views import (
+    AnswerView,
+    DatasetVersionView,
+    ExchangeLogView,
+    ModelsView,
+    OwnerFile,
+)
 from tests.support.bus import arrival, by_decision
 from tests.support.classification import (
     KEY,
@@ -625,8 +631,9 @@ def test_only_a_coordinator_that_the_people_view_names_counts_for_an_arrived_bla
         view = cast("PeopleView", people)
         models = ModelsView(OwnerFile.of(tmp_path, Module.MODELS))
         exchanges = ExchangeLogView(OwnerFile.of(tmp_path, Module.SYNCHRONISATION))
+        answers = AnswerView(OwnerFile.of(tmp_path, Module.ANNOTATION))
         # pylint: disable-next=protected-access  # The test reads the core's wiring of Models.
-        makers = core._subscribers(view, models, exchanges)  # noqa: SLF001  # No public way.
+        makers = core._subscribers(view, models, exchanges, answers)  # noqa: SLF001  # No public way.
         maker = makers[Module.MODELS]
         bus.subscribe(maker(world.own).subscriber)
         authors = (annotator, coordinator, coordinator, PersonId(uuid.uuid4()))

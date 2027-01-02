@@ -29,6 +29,7 @@ from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import ORGANISATION
 from tests.support.boxes_by_hand import answers_to, boxes_by_hand
 from tests.support.consensus import FoundedBatch
+from tests.support.copied_sequences import copy_sequence
 from tests.support.rule_contract import bare_parameters
 
 pytestmark = pytest.mark.nightly
@@ -36,17 +37,6 @@ pytestmark = pytest.mark.nightly
 SECONDS_PER_SEQUENCE: Final = 0.036
 SEQUENCES: Final = 400
 PHOTOS: Final = 10
-# The rows of one answered sequence, in the order that lets each row name the rows before it.
-_COPIED: Final = (
-    "track",
-    "field_of_a_sequence",
-    "observation",
-    "answer",
-    "observation_values",
-    "bounding_box",
-)
-# The tables whose rows have an identifier of their own, which each copy renames.
-_IDENTIFIED: Final = ("field_of_a_sequence", "observation", "bounding_box")
 
 
 def _answered(world: PartitionWorld) -> FoundedBatch:
@@ -69,53 +59,12 @@ def _answered(world: PartitionWorld) -> FoundedBatch:
     return batch
 
 
-def _copy_sequence(world: PartitionWorld, batch: FoundedBatch, copies: int) -> None:
-    """Copy the answered sequence's rows, each copy under identifiers of its own."""
-    connection = world.own.connection
-    rows = {
-        table: world.rows(
-            f'SELECT * FROM "{table}" WHERE {_OF_SEQUENCE[table]}',  # noqa: S608  # Names fixed above.
-            str(batch.sequence),
-        )
-        for table in _COPIED
-    }
-    own = {str(batch.sequence), str(batch.track)}
-    own |= {str(row[0]) for table in _IDENTIFIED for row in rows[table]}
-    with world.own.transaction():
-        for _ in range(copies):
-            renamed = {old: str(uuid.uuid4()) for old in own}
-            for table in _COPIED:
-                for row in rows[table]:
-                    marks = ", ".join("?" for _ in row)
-                    connection.execute(
-                        f'INSERT INTO "{table}" VALUES ({marks})',  # noqa: S608  # Names fixed above.
-                        tuple(renamed.get(str(value), value) for value in row),
-                    )
-
-
-# Each table's rows that belong to one sequence, read through the field of the sequence.
-_OF_SEQUENCE: Final = {
-    "track": "sequence = ?",
-    "field_of_a_sequence": "sequence = ?",
-    "observation": "field_of_a_sequence IN (SELECT id FROM field_of_a_sequence WHERE sequence = ?)",
-    "answer": (
-        "id IN (SELECT o.id FROM observation o JOIN field_of_a_sequence f"
-        " ON f.id = o.field_of_a_sequence WHERE f.sequence = ?)"
-    ),
-    "observation_values": (
-        "observation IN (SELECT o.id FROM observation o JOIN field_of_a_sequence f"
-        " ON f.id = o.field_of_a_sequence WHERE f.sequence = ?)"
-    ),
-    "bounding_box": "track IN (SELECT id FROM track WHERE sequence = ?)",
-}
-
-
 def test_a_new_version_derives_every_sequence_within_its_budget(
     benchmark: BenchmarkFixture, tmp_path: Path
 ) -> None:
     with PartitionWorld.open(tmp_path / "world") as world:
         batch = _answered(world)
-        _copy_sequence(world, batch, SEQUENCES - 1)
+        copy_sequence(world, batch.sequence, SEQUENCES - 1)
         coordinator = PersonId(uuid.uuid4())
         world.people.give(coordinator, Role.COORDINATOR)
         signed = iter(range(1, 100))

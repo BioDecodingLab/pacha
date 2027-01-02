@@ -54,7 +54,7 @@ FLOWS: Final = frozenset({"E4", "E9", "E10", "E15"})
 """The flows that these steps belong to."""
 SIZES: Final = {"E4": 37, "E9": 4, "E10": 88, "E15": 23}
 """The sequences of Nora's batch in each flow; E10's holds the 31 she answered and 57 more."""
-ON_THE_LAPTOP: Final = {"E3": 12, "E4": 1, "E9": 1, "E13": 1}
+ON_THE_LAPTOP: Final = {"E3": 12, "E4": 1, "E9": 1, "E13": 1, "V12": 1}
 """The photos on Nora's laptop by flow, from whose card Media makes the batch's first ones."""
 _REASON: Final = "Las fotos de KUY07 tienen la hora equivocada"
 _AWAY: Final = "Creí que seguías fuera"

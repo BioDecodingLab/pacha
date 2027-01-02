@@ -11,7 +11,9 @@ A review batch holds doubts on single animals, and ``DoubtRows.held_by`` reads t
 leaves them (pacha.annotation.doubt_reads).
 
 The reading leaves out what the count of the places leaves out, so the command refuses a person for
-the same fields that give the batch no place for her (pacha.annotation.consensus.limits).
+the same fields that give the batch no place for her (pacha.annotation.consensus.limits). The rows
+that a Final blank spares are the one exception: the count leaves them out, and this reading still
+counts them as open, which the planner may change (D-277, D-1114).
 """
 
 import sqlite3

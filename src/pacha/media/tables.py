@@ -333,6 +333,12 @@ TABLES: Final = Tables(
             ") STRICT"
         ),
         (
+            'CREATE TABLE "setup_sequence" (\n'
+            "  -- SequenceId: a sequence that an answer in force marks as a camera setup\n"
+            '  "sequence" TEXT NOT NULL PRIMARY KEY\n'
+            ") STRICT"
+        ),
+        (
             'CREATE TABLE "store_finding" (\n'
             "  -- the medium for a mark, or the folder and the name\n"
             '  "id" TEXT NOT NULL PRIMARY KEY,\n'
@@ -848,6 +854,17 @@ class SequenceRow(peewee.Model):
         table_name = "sequence"
 
 
+class SetupSequenceRow(peewee.Model):
+    """One row of the table setup_sequence, which keeps one sequence of a camera setup (D-421)."""
+
+    sequence = peewee.TextField(primary_key=True)
+
+    class Meta:
+        """The table that the model maps."""
+
+        table_name = "setup_sequence"
+
+
 class StoreFindingRow(peewee.Model):
     """One row of the table store_finding, which keeps one finding in the store (UC-10 E20, E24)."""
 
@@ -953,6 +970,7 @@ ROWS: Final[tuple[type[peewee.Model], ...]] = (
     RestoredFileRow,
     RowRecordRow,
     SequenceRow,
+    SetupSequenceRow,
     StoreFindingRow,
     StoreRemovalRow,
     TakenBatchRow,
