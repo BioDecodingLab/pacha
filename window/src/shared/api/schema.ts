@@ -31541,8 +31541,13 @@ export interface components {
         /**
          * PersonChanges
          * @description Holds the person changes that update_person receives.
+         *
+         *     ``recorded_as`` names the person whom a coordinator recorded before this one signed up on a
+         *     network drive. The change then joins the two; None, the default, joins nobody (D-1114).
          */
         PersonChanges: {
+            /** Recorded As */
+            recorded_as?: string | null;
             /** Roles To Grant */
             roles_to_grant: components["schemas"]["RoleGrantData"][];
             /** Roles To Remove */
@@ -37403,7 +37408,7 @@ export interface components {
              * Exception
              * @enum {string}
              */
-            exception: "PersonHoldsOpenAssignment" | "OwnChangeNeedsAnotherCoordinator" | "LastActiveCoordinator" | "PersonChangedMeanwhile" | "AnonymisedStaysInactive";
+            exception: "PersonHoldsOpenAssignment" | "OwnChangeNeedsAnotherCoordinator" | "LastActiveCoordinator" | "PersonChangedMeanwhile" | "AnonymisedStaysInactive" | "PersonHoldsRecords";
         };
         /** UpdateSurveyInput */
         UpdateSurveyInput: {

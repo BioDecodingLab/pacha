@@ -1,13 +1,17 @@
 """A computer of the exchange world whose acts wait for their send, as the core's do (UC-01 E6)."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Final
 
 from pacha.shared_kernel.bus import NeverReached
 from pacha.shared_kernel.enumerations import SynchronisationTrigger
 from pacha.shared_kernel.records import Record
 from pacha.synchronisation.unsent_acts import ActSends
 from tests.support.exchange_world import SHARED, Computer
+
+_NO_ARGUMENTS: Final[Mapping[str, object]] = MappingProxyType({})
 
 
 @dataclass
@@ -30,18 +34,22 @@ class Desk:
         self.sends = ActSends(self.computer.outbox)
         self.computer.bus.listen_to_sends(self.sends)
 
-    def save(self, operation: str, *records: Record) -> list[Record]:
+    def save(
+        self, operation: str, *records: Record, arguments: Mapping[str, object] = _NO_ARGUMENTS
+    ) -> list[Record]:
         """Save the records of one call, as its service does.
 
         Args:
             operation: The catalog's name of the operation.
             *records: The records of the act.
+            arguments: The call's arguments by parameter name, for an act whose fate depends on
+                them.
 
         Returns:
             The records, in order.
         """
         self.sends.forget_last_act()
-        with self.sends.act_of(operation, {}):
+        with self.sends.act_of(operation, arguments):
             self.computer.outbox.append(*records)
             self.computer.bus.hand_on_waiting(records)
         return list(records)

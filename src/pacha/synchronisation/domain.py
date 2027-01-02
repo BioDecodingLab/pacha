@@ -668,7 +668,8 @@ class Organisation:
     ) -> list[Record]:
         """Remove a member and blank her display name, and make the records that say so.
 
-        Steps that call it: delete_person 7.
+        Steps that call it: delete_person 7 and the join of update_person, which removes the entry
+        (D-1114).
 
         The organisation sends the destroy message, since it holds its members through A29
         (Object-Oriented Analysis and Design for Information Systems, §13.4.2). The removal is a

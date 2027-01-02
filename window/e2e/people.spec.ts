@@ -40,6 +40,10 @@ const STATES: ReadonlyMap<string, string> = new Map([
   ['expert-invite', 'Carnivora'],
   ['no-species-groups', 'Registra su especialidad después'],
   ['expert-page', 'Registrada: Mammalia y Carnivora.'],
+  ['waiting-sign-up', '¿Ya tenía una invitación?'],
+  ['waiting-sign-up-joined', 'la invitación se borrará'],
+  ['waiting-sign-up-unanswered', 'Responde primero'],
+  ['waiting-sign-up-unread', 'PACHA no pudo leer los datos.'],
 ]);
 
 // The states that the Figma draws, and those of a network drive and of a specialty, which no
@@ -57,6 +61,7 @@ const BASELINES = [
   'network-drive-invite',
   'expert-invite',
   'expert-page',
+  'waiting-sign-up-joined',
 ] as const;
 
 test.skip(
@@ -230,8 +235,9 @@ for (const state of BASELINES) {
 }
 
 // Frame 249:41882 draws the listing in dark mode. No frame draws the person's page in dark, so
-// its picture only guards the dark colours of the page.
-for (const state of ['listing', 'person-page']) {
+// its picture only guards the dark colours of the page. The answered question holds the keyboard
+// focus, and only a dark picture shows a ring that the dark card would hide (D-1106).
+for (const state of ['listing', 'person-page', 'waiting-sign-up-joined']) {
   test(`${state} in dark mode matches its baseline`, async ({ page, origin, storyIds }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, { origin, storyIds }, state, 'oscuro');

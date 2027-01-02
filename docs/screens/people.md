@@ -17,6 +17,7 @@ The following table defines each term that this page relies on, with one example
 | join code | The short text that a coordinator sends to an invited person, who pastes it when she opens PACHA. | «BOSQUE-7K3M-Q9TD». |
 | revoke | To stop accepting what one computer signs from then on. | A lost laptop. |
 | anonymise | To erase a person's name and contact while keeping her work ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)). | A former volunteer asks to leave. |
+| entry | A person whom a coordinator recorded and who has not signed up yet ([D-1114](../decisions.md#how-the-coding-runs)). The screen calls an entry an invitation. | The coordinator invited an annotator, who has not opened PACHA. |
 | specialty | The classes, orders and families that an expert or a specialist knows, chosen from the species list ([D-768](../decisions.md#phase-2-requirements-september-to-november-2026)). | «Mammalia» and «Carnivora». |
 
 ## Pages of the screen and the operations behind them
@@ -28,6 +29,7 @@ The following table gives each page or dialog, the flow of UC-36 it serves and t
 | Listing with figures, filters, search and pages of five | Retrieve | `get_people_listing`, `get_person`, `get_person_by_contact` |
 | «Invitar a una persona» and the join code | Create, V1, V7, V11, E1, E5 | `get_storage_client`, `list_taxonomic_groups`, `get_person_by_full_name`, `create_person`, `get_person_by_contact`, `get_person`, `get_person_invitation` |
 | One person: data, roles, specialty, activity, computers, assignments and kept backups | Retrieve, Update, V2, V3, V9, E6, E8, E9, E12, E13 | `get_person`, `list_taxonomic_groups`, `update_person`, `get_latest_security_act`, `list_backups_kept`, `list_active_coordinators` |
+| The question of a waiting sign-up on a network drive | V7, V11, UC-44 E2 and E3 | `get_join_code`, `get_people_listing`, `get_person`, `update_person` |
 | Deactivation, open assignment and backups | V9, V10, E3 | `list_unsent_media`, `update_person`, `list_open_assignments`, `list_backups_kept`, `list_active_coordinators`, `record_backup_keeper`, `get_person` |
 | Removal of an expert or specialist role | V12 | `list_fields_leaving_final`, `exclude_person_answers` |
 | Revocation of a computer | V4, V10 | `get_connected_device`, `list_unsent_media`, `revoke_computer_key` |
@@ -41,6 +43,18 @@ A refused act shows the reason in words, and E6 names the coordinator who must a
 No record carries a full name ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)), so a computer learns the full name that another computer typed from the person's file, at its next exchange. Until then, the screen names her by her display name, which it reads with `get_person`. A person with neither name reads «Persona sin nombre», or «Persona anonimizada» once she is inactive.
 
 On a network drive, a person who signed up waits in the list with «Espera un rol» as soon as a coordinator's exchange brings her file. The coordinator then gives her a role or deletes her, as with any other person ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026), [the sign-ups that wait](../design/synchronisation-and-membership.md#how-a-new-computer-key-comes-to-be-trusted)).
+
+## The question of a waiting sign-up
+
+On a network drive, PACHA cannot tell that a sign-up is a person whom a coordinator invited, because the drive has no accounts ([D-812](../decisions.md#phase-2-requirements-september-to-november-2026)). The page of a waiting sign-up therefore asks «¿Ya tenía una invitación?» above her data, when at least one entry exists. An empty answer of `get_join_code` tells the page that the storage is a network drive, and on any other storage the page asks nothing. The following table gives what each answer does ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Answer | What the page does |
+| --- | --- |
+| No answer yet | The page saves nothing and asks for the answer. No option starts chosen, and the page tells the coordinator to ask the person herself, because an equal name proves nothing (UC-44 E3). |
+| An entry | Her roles and specialty replace what the form held, and the coordinator may then change them. The save confirms the sign-up and removes the entry, as [what becomes of the entry](../design/synchronisation-and-membership.md#how-a-new-computer-key-comes-to-be-trusted) says. |
+| «Es otra persona» | The save confirms the sign-up alone, and every entry stays (V7). After an entry, this answer starts the form again, without the entry's roles and without the changes that the coordinator made by hand. |
+
+The entries with the same full name come first and carry «Mismo nombre completo», whatever their capitals and accents. Each entry shows its roles, its status and its contact, which tell two entries apart (V7). Every answer needs at least one role, because a role confirms the sign-up. The core refuses an entry who already used PACHA, who holds an open assignment or who was anonymised meanwhile. The page then says why in words about the invited person, and it reads the entries again.
 
 ## The invitation and the specialty
 
@@ -65,9 +79,10 @@ The stories of the screen show the following states:
 - the invitation, on a cloud storage and on a network drive, missing data, a repeated name, a repeated account and the join code;
 - the specialty of an expert in the invitation and on a page, and a species list with no group;
 - the open assignment, unsent media, the backups, the exclusion, the revocation, anonymising and deletion;
+- the question of a waiting sign-up: open, answered, saved without an answer and with entries that could not be read;
 - «Tu registro».
 
-Each state passes axe in the light and dark modes. Each state that the Figma draws has a baseline at 1440, 1024 and 640 px. The listing has one in dark mode, as its dark frame draws it, and the person's page has one too. No frame draws a network drive or a specialty, so three states have baselines of their own: the invitation on a network drive, the specialty of an expert in the invitation and an expert's page. Two keyboard paths give and change a specialty.
+Each state passes axe in the light and dark modes. Each state that the Figma draws has a baseline at 1440, 1024 and 640 px. The listing has one in dark mode, as its dark frame draws it. The person's page has one too, and so has the answered question, whose focus ring a dark card could hide. No frame draws a network drive or a specialty, so four states have baselines of their own: the invitation on a network drive, the answered question of a waiting sign-up, the specialty of an expert in the invitation and an expert's page. Two keyboard paths give and change a specialty.
 
 ## Refinements of the Figma
 
@@ -78,6 +93,8 @@ The following table records each departure from the frames and its reason:
 | A specialty shows as rows of chips under «Especialidad», with its names written out above them on a person's page. | No frame draws a specialty, and the design system's chips take several choices ([D-1117](../decisions.md#how-the-coding-runs)). |
 | A species list that could not be read offers «Reintentar» in the specialty, and the focus stays on the specialty. | No frame draws this failure, and its message asks the coordinator to try again ([D-1117](../decisions.md#how-the-coding-runs)). |
 | A network drive changes the lead and the contact field, and the dialog says nothing that a network drive lacks. | No frame draws a network drive ([D-1114](../decisions.md#how-the-coding-runs)). |
+| The page of a waiting sign-up asks which invitation she had, in a card between the header and the data of frame 53:3183. | No frame draws the question, and without it «Personas» lists one person twice ([D-1117](../decisions.md#how-the-coding-runs), [D-1114](../decisions.md#how-the-coding-runs)). |
+| Entries that could not be read offer «Reintentar» in the question. The focus stays on the question, and it goes to the person's data when nothing is left to ask. | No frame draws this failure, and every screen works with the keyboard alone ([D-1106](../decisions.md#rules-of-the-code)). |
 | The title of a registration reads «Registraste a Gabriel Ramos». | PACHA records no gender, so the title names the act ([D-1114](../decisions.md#how-the-coding-runs)). |
 | A group of a specialty that the species list does not name shows as a count, and a save keeps it. | Two computers may make two groups of one name, and a group may not have arrived yet. A save that dropped the group would erase it from the record unseen. |
 | The column reads «Última sincronización», not «Última actividad». | No read gives a person's last activity; her computers give their last synchronisation. |

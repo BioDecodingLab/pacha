@@ -3,7 +3,7 @@
  * every act of UC-36 Update and Delete.
  */
 
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useMemo, useRef, useState } from 'react';
 
 import { useLoaded } from '../../api/loaded.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
@@ -18,6 +18,7 @@ import { Switch } from '../../components/Switch.tsx';
 import { TextField } from '../../components/TextField.tsx';
 import { type ScreenBar, useScreenBar } from '../../shell/screen-bar.tsx';
 import { act, type ActEnd, read, readActiveCoordinators } from './calls.ts';
+import { ANOTHER_PERSON, EntryQuestion } from './EntryQuestion.tsx';
 import {
   AnonymiseDialog,
   BackupsDialog,
@@ -34,6 +35,7 @@ import {
   agoText,
   computerName,
   dayText,
+  formOf,
   fullNameText,
   hasSpecialty,
   percentDone,
@@ -42,6 +44,7 @@ import {
   roleChanges,
   type RoleForm,
   ROLES,
+  rolesStatusAndContact,
   shownName,
   specialtyChange,
 } from './people-view.ts';
@@ -53,6 +56,7 @@ import {
   SECURITY_ACTS,
   TEXTS,
 } from './texts.ts';
+import { useRecordedEntries } from './use-recorded-entries.ts';
 import { useTaxonomicGroups } from './use-taxonomic-groups.ts';
 import type { components } from '../../../shared/api/schema.ts';
 
@@ -133,6 +137,7 @@ export function PersonPage(props: PersonPageProps): ReactNode {
         {...props}
         // Every heading and dialog of the page reads the name from here, never a blank one.
         detail={{ ...detail.value, full_name: shownName(detail.value) }}
+        writtenName={detail.value.full_name}
         fullName={fullNameText(detail.value)}
         revision={revision}
         dialogs={dialogs}
@@ -145,18 +150,25 @@ export function PersonPage(props: PersonPageProps): ReactNode {
   );
 }
 
-// The switches and fields as they start: the roles she holds, and no new specialist yet.
-function formOf(detail: PersonDetail): RoleForm {
-  return {
-    roles: detail.roles.map((one) => one.role),
-    endsOn: '',
-    escalationDays: '',
-    batchDays: '',
-  };
+// A refusal of a join tells about the entry: the person of the page holds no record and no
+// assignment yet.
+function joinFailure(end: ActEnd, entryName: string): string | null {
+  switch (end.refusal) {
+    case 'PersonHoldsRecords':
+      return TEXTS.entryHoldsRecords(entryName);
+    case 'PersonHoldsOpenAssignment':
+      return TEXTS.entryHoldsAssignment(entryName);
+    case 'AnonymisedStaysInactive':
+      return TEXTS.entryAnonymised;
+    default:
+      return end.failure;
+  }
 }
 
 interface PersonFormProps extends PersonPageProps {
   readonly detail: PersonDetail;
+  /** The full name that she wrote, empty until an exchange reads her person file (D-770). */
+  readonly writtenName: string;
   /** What the field «Nombre completo» reads, which may differ from the page's name of her. */
   readonly fullName: string;
   readonly revision: number;
@@ -172,6 +184,7 @@ function PersonForm({
   thisComputer,
   now,
   detail,
+  writtenName,
   fullName,
   revision,
   dialogs,
@@ -189,6 +202,13 @@ function PersonForm({
   const held = detail.roles.map((one) => one.role);
   const [form, setForm] = useState<RoleForm>(() => formOf(detail));
   const [specialty, setSpecialty] = useState<readonly string[]>(detail.specialty);
+  const entries = useRecordedEntries(coordinator, detail, revision);
+  const [answer, setAnswer] = useState<string | null>(null);
+  // An entry that the last reading no longer gives takes her answer with her.
+  const known = entries.kind === 'ready' ? entries.value : [];
+  const entry = known.find((one) => one.person === answer) ?? null;
+  const asksWho = entries.kind === 'failed' || known.length > 0;
+  const dataCard = useRef<HTMLElement>(null);
   // The switches and chips start again from what she holds whenever a new reading differs (E8).
   // The page keeps its elements, so a save leaves the keyboard focus on its button (D-1106).
   const reading = JSON.stringify([detail.roles, detail.specialty, detail.status]);
@@ -197,7 +217,20 @@ function PersonForm({
     setShownReading(reading);
     setForm(formOf(detail));
     setSpecialty(detail.specialty);
+    setAnswer(null);
   }
+  // An entry's roles and specialty replace what the form holds, and the coordinator may then
+  // change them. Another answer after an entry starts the form again without her changes, since
+  // the form does not tell them from the entry's, and nobody else may keep a role of the entry.
+  const answerEntry = (next: string): void => {
+    const source = known.find((one) => one.person === next) ?? (entry === null ? null : detail);
+    if (source !== null) {
+      setForm(formOf(source));
+      setSpecialty(source.specialty);
+    }
+    setMessage(null);
+    setAnswer(next);
+  };
   const species = useTaxonomicGroups(coordinator);
   const [busy, setBusy] = useState(false);
   const lastAct = useLoaded(
@@ -294,12 +327,18 @@ function PersonForm({
 
   const update = async (changes: Schemas['PersonChanges']): Promise<ActEnd> => {
     const sent = await act(api, '/synchronisation/update_person', { coordinator, person, changes });
+    const joined = known.find((one) => one.person === changes.recorded_as);
+    if (sent.failure !== null && joined !== undefined) {
+      // Another coordinator may have changed the entry, so the question reads the entries again.
+      reload();
+      return { ...sent, failure: joinFailure(sent, shownName(joined)) };
+    }
     if (sent.failure !== null) {
       const end = await explain(sent);
       redirect(end);
       return end;
     }
-    done(TEXTS.saved);
+    done(joined === undefined ? TEXTS.saved : TEXTS.entryJoined(detail.full_name));
     setDialogs(await followUps(changes));
     return sent;
   };
@@ -324,6 +363,15 @@ function PersonForm({
   };
 
   const save = async (): Promise<void> => {
+    if (asksWho && entry === null && answer !== ANOTHER_PERSON) {
+      setMessage(TEXTS.entryUnanswered);
+      return;
+    }
+    // A role is what confirms a sign-up (UC-44 E2), so no answer saves without one.
+    if (asksWho && form.roles.length === 0) {
+      setMessage(TEXTS.rolesMissing);
+      return;
+    }
     const roles = roleChanges(held, form);
     if (roles === 'incomplete') {
       setMessage(TEXTS.specialistMissing);
@@ -340,6 +388,7 @@ function PersonForm({
       roles_to_remove: roles?.roles_to_remove ?? [],
       specialty: groupsChosen,
       status: null,
+      ...(entry === null ? {} : { recorded_as: entry.person }),
     });
     setBusy(false);
   };
@@ -349,17 +398,12 @@ function PersonForm({
   const folders = new Intl.ListFormat('es').format(
     detail.shared_folders.map((one) => FOLDER_NAMES[one]),
   );
-  const subtitle = [
-    detail.roles.map((one) => ROLE_NAMES[one.role]).join(', ') || TEXTS.awaitsRole,
-    TEXTS.statusWord[detail.status],
-    ...(detail.contact === null ? [] : [detail.contact]),
-  ].join(' · ');
 
   return (
     <>
       <PageHeader
         title={detail.full_name}
-        description={subtitle}
+        description={rolesStatusAndContact(detail)}
         actions={
           <>
             {detail.status === 'Inactive' && (
@@ -389,7 +433,8 @@ function PersonForm({
             <Button
               variant={ButtonVariant.Primary}
               icon={<Glyph name="check-circle" />}
-              busy={busy}
+              // Until the entries are read, a save could confirm her without the question.
+              busy={busy || entries.kind === 'loading'}
               onClick={() => {
                 void save();
               }}
@@ -404,9 +449,23 @@ function PersonForm({
           {message}
         </Banner>
       )}
+      <EntryQuestion
+        name={detail.full_name}
+        fullName={writtenName}
+        entries={entries}
+        answer={answer}
+        onAnswer={answerEntry}
+        onReadAgain={reload}
+        below={dataCard}
+      />
       <div className="people__columns">
         <div className="people__column">
-          <section className="people__card" aria-label={TEXTS.dataTitle}>
+          <section
+            className="people__card"
+            aria-label={TEXTS.dataTitle}
+            ref={dataCard}
+            tabIndex={-1}
+          >
             <CardHeader
               title={TEXTS.dataTitle}
               subtitle={TEXTS.dataSubtitle}

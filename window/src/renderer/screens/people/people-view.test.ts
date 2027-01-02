@@ -5,13 +5,16 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { PEOPLE } from './fixtures.ts';
+import { LAPTOP, MATEO_DETAIL, PEOPLE } from './fixtures.ts';
 import {
   agoText,
+  awaitsConfirmation,
   cell,
   computerName,
   counts,
   fullNameText,
+  hasSameName,
+  isEntry,
   lastSynchronised,
   MATRIX,
   narrow,
@@ -215,6 +218,37 @@ describe('the words that stand in for a name the core does not give', () => {
 
   it('words the computer in use as this one', () => {
     expect(computerName({ ...computer, in_use: true }, new Date())).toBe('Esta computadora');
+  });
+});
+
+describe('a sign-up that waits and an entry on a network drive (UC-44 E2, UC-36 V11)', () => {
+  const nobody = { ...MATEO_DETAIL, roles: [], devices: [] };
+  const signUp = { ...nobody, display_name: 'Mateo I.' };
+  const entry = { ...nobody, display_name: null, roles: MATEO_DETAIL.roles };
+
+  it.each([
+    ['a sign-up', signUp, true],
+    ['one with a role', { ...signUp, roles: MATEO_DETAIL.roles }, false],
+    ['one with a computer', { ...signUp, devices: [LAPTOP] }, false],
+    ['one with a revoked computer', { ...signUp, devices: [{ ...LAPTOP, revoked: true }] }, false],
+    ['an entry without a role', { ...entry, roles: [] }, false],
+  ])('asks who %s is only while she waits', (_, one, waits) => {
+    expect(awaitsConfirmation(one)).toBe(waits);
+  });
+
+  it.each([
+    ['a recorded person', entry, true],
+    ['a person with a display name', { ...entry, display_name: 'Mateo I.' }, false],
+    ['a person with a computer', { ...entry, devices: [LAPTOP] }, false],
+    ['an anonymised person', { ...entry, full_name: '', status: 'Inactive' as const }, false],
+  ])('takes %s for an entry only when she never signed up', (_, one, isOne) => {
+    expect(isEntry(one)).toBe(isOne);
+  });
+
+  it('takes two names that differ in capitals and accents for one, and no unread name', () => {
+    expect(hasSameName(entry, ' MATEO ibárra')).toBe(true);
+    expect(hasSameName(entry, 'Mateo Ibarra Ríos')).toBe(false);
+    expect(hasSameName({ ...entry, full_name: '' }, '')).toBe(false);
   });
 });
 

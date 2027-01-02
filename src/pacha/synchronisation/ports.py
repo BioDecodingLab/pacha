@@ -793,7 +793,8 @@ class StorageProviderPort(Protocol):
     def write_contact_file(self, person: PersonId, contact: str) -> None:
         """Writes the person's contact into her file in the coordinators' folder.
 
-        Steps that call it: create_person (the effect outside PACHA's files).
+        Steps that call it: create_person (the effect outside PACHA's files) and the join of
+        update_person, which gives the sign-up the entry's contact (D-1114).
 
         Raises:
             CloudStoreError: When the store did not keep the file, or the adapter knows no folder

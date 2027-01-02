@@ -39587,8 +39587,20 @@
       },
       "PersonChanges": {
         "additionalProperties": false,
-        "description": "Holds the person changes that update_person receives.",
+        "description": "Holds the person changes that update_person receives.\n\n``recorded_as`` names the person whom a coordinator recorded before this one signed up on a\nnetwork drive. The change then joins the two; None, the default, joins nobody (D-1114).",
         "properties": {
+          "recorded_as": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded As"
+          },
           "roles_to_grant": {
             "items": {
               "$ref": "#/components/schemas/RoleGrantData"
@@ -52750,7 +52762,8 @@
               "OwnChangeNeedsAnotherCoordinator",
               "LastActiveCoordinator",
               "PersonChangedMeanwhile",
-              "AnonymisedStaysInactive"
+              "AnonymisedStaysInactive",
+              "PersonHoldsRecords"
             ],
             "title": "Exception",
             "type": "string"

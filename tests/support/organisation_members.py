@@ -169,7 +169,7 @@ def sign_up_members(
     """
     shared = organisation_folder(folder, organisation)
     members = {
-        name: _sign_up(computers.start(name), f"{name.title()} Invented", shared) for name in roles
+        name: sign_up(computers.start(name), f"{name.title()} Invented", shared) for name in roles
     }
     founder.synchronise()
     office = founder.call("get_signed_in_person")
@@ -224,8 +224,17 @@ def grant_roles(founder: Caller, person: PersonId, roles: Sequence[enumerations.
     )
 
 
-def _sign_up(computer: Computer, full_name: str, shared: Path) -> Member:
-    """Sign a person up with the folder of the organisation on the drive (UC-44 V4)."""
+def sign_up(computer: Computer, full_name: str, shared: Path) -> Member:
+    """Sign a person up with the folder of the organisation on the drive (UC-44 V4).
+
+    Args:
+        computer: Her own computer, on which nobody signed up yet.
+        full_name: The full name that she writes; her display name is its first word and «I.».
+        shared: The organisation's folder, as ``organisation_folder`` gives it.
+
+    Returns:
+        The person, who awaits a role.
+    """
     found = computer.call("get_organisation_in_folder", drive_folder=shared.as_posix())
     assert isinstance(found, dtos.OrganisationFound)
     computer.call(

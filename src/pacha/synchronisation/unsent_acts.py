@@ -28,6 +28,7 @@ from types import MappingProxyType
 from typing import Final
 
 from pacha.shared_kernel.bus import NeverReached, RecordBus, SendListener, WaitingRecord
+from pacha.shared_kernel.dtos import PersonChanges
 from pacha.shared_kernel.enumerations import StoreWrites
 from pacha.shared_kernel.identifiers import RecordId
 from pacha.shared_kernel.services import RecordOutbox, StoreActId, UndecidedAct
@@ -75,22 +76,33 @@ STANDS_ONCE_DONE: Final[Mapping[str, str]] = MappingProxyType(
 Taking their records back would leave the effect behind. For example, a computer whose new key has
 no registration could exchange nothing any more. These records therefore wait for the next
 exchange, as they did before this rule. An effect that no later act meets needs no row here, such
-as the folder that ``create_backup_place`` made."""
+as the folder that ``create_backup_place`` made. ``update_person`` has no row, since only a change
+that joins a sign-up to an entry has such an effect (``_stands_once_done``)."""
 
 _STORE_SILENT: Final = NeverReached(writes=None)
 
 
-def needs_its_send(operation: str) -> bool:
+def needs_its_send(operation: str, arguments: Mapping[str, object]) -> bool:
     """Tell whether PACHA takes an act back when it cannot reach the cloud store.
 
     Args:
         operation: The catalog's name of the operation.
+        arguments: The call's arguments by parameter name, which tell whether a change of a person
+            removes the entry that a coordinator had recorded for her.
 
     Returns:
-        True for each operation that a silent store refuses, unless ``STANDS_ONCE_DONE`` names it;
+        True for each operation that a silent store refuses, unless the act stands once done;
         False for an answer, a flag or a message, which wait (CE-4).
     """
-    return refuses_while_silent(operation) and operation not in STANDS_ONCE_DONE
+    return refuses_while_silent(operation) and not _stands_once_done(operation, arguments)
+
+
+def _stands_once_done(operation: str, arguments: Mapping[str, object]) -> bool:
+    # A change that joins a sign-up to an entry removes the entry as delete_person does, so the
+    # entry's full name and contact left with her row, and no record gives them (D-770).
+    changes = arguments.get("changes")
+    joins_an_entry = isinstance(changes, PersonChanges) and changes.recorded_as is not None
+    return operation in STANDS_ONCE_DONE or joins_an_entry
 
 
 def _changes_files(act: UndecidedAct) -> bool:
@@ -333,10 +345,11 @@ class ActSends(SendListener):
 
         Args:
             operation: The catalog's name of the operation that the block calls.
-            arguments: The call's arguments by parameter name, which tell whether a change of a
-                person only removes roles or ends her access, an act of the reserve (D-891).
+            arguments: The call's arguments by parameter name. They tell whether a change of a
+                person only removes roles or ends her access, an act of the reserve (D-891), and
+                whether it joins her to an entry, which stands once done.
         """
-        if not needs_its_send(operation):
+        if not needs_its_send(operation, arguments):
             yield
             return
         behaviour = act_while_store_refuses(operation, arguments)

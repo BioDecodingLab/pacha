@@ -13,7 +13,9 @@ from typing import TYPE_CHECKING, Final
 import pytest
 
 from pacha.shared_kernel.bus import NeverReached
+from pacha.shared_kernel.dtos import PersonChanges
 from pacha.shared_kernel.enumerations import FileState, StoreWrites, SynchronisationTrigger
+from pacha.shared_kernel.identifiers import PersonId
 from pacha.shared_kernel.records import Record, Verdict, new_record_id
 from pacha.shared_kernel.values import SentFile
 from pacha.synchronisation.errors import KeyFilesNotRemembered
@@ -41,8 +43,10 @@ from tests.support.exchange_world import (
     World,
     world_in,
 )
+from tests.support.people import no_changes
 from tests.support.store_acts import Desk, send_held
 from tests.support.store_room import RESERVE_LEFT, ROOMY, FakeRoom
+from tests.support.waiting_sign_ups import MATEO
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
@@ -775,7 +779,28 @@ def test_an_act_that_changed_more_than_records_waits_for_the_next_exchange(
 def test_the_table_of_a_silent_store_says_which_acts_need_their_send(
     operation: str, *, needed: bool
 ) -> None:
-    assert needs_its_send(operation) is needed
+    assert needs_its_send(operation, {}) is needed
+
+
+@pytest.mark.parametrize(
+    ("recorded_as", "waiting"),
+    [
+        pytest.param(None, 0, id="a change of her alone"),
+        pytest.param(MATEO, 1, id="a join with the entry of Mateo"),
+    ],
+)
+def test_a_change_of_a_person_outlives_a_silent_store_only_when_it_joins_her_to_an_entry(
+    world: World, nadia: Desk, recorded_as: PersonId | None, waiting: int
+) -> None:
+    made = {**no_changes(), "recorded_as": recorded_as}
+    arguments = {"changes": PersonChanges.model_validate(made)}
+    nadia.save("update_person", nadia.computer.record("Person"), arguments=arguments)
+    world.store.unreachable = True
+
+    nadia.computer.synchronise()
+
+    # The entry's contact left this computer with the join, and no record gives it again (D-770).
+    assert len(nadia.waiting()) == waiting
 
 
 def test_an_act_left_by_a_power_cut_before_its_send_is_decided_by_the_next_exchange(

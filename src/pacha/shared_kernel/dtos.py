@@ -6555,12 +6555,17 @@ class RoleGrantData(FrozenModel):
 
 
 class PersonChanges(FrozenModel):
-    """Holds the person changes that update_person receives."""
+    """Holds the person changes that update_person receives.
+
+    ``recorded_as`` names the person whom a coordinator recorded before this one signed up on a
+    network drive. The change then joins the two; None, the default, joins nobody (D-1114).
+    """
 
     roles_to_grant: tuple[RoleGrantData, ...]
     roles_to_remove: frozenset[Role]
     specialty: frozenset[TaxonomicGroupId] | None
     status: PersonStatus | None
+    recorded_as: PersonId | None = None
 
 
 class PersonData(FrozenModel):
