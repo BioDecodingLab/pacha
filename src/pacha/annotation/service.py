@@ -258,6 +258,7 @@ from pacha.annotation.errors import (
     PersonAlreadyHoldsBatch,
     PersonHasNothingLeftInBatch,
     PersonMayNotHoldBatch,
+    PhotoUnreadable,
     ProposalNoLongerPending,
     RecipientCannotReceive,
     ReviewBatchNothingLeft,
@@ -343,6 +344,7 @@ from pacha.annotation.ports import (
     Outbox,
     PartitionReads,
     PeopleReads,
+    PhotoFiles,
     StationReads,
     TimeLimitReads,
 )
@@ -518,6 +520,7 @@ from pacha.shared_kernel.dtos import (
     PeopleInSequence,
     Period,
     PersonOrVehicleAnswer,
+    PhotoUpload,
     PhotoView,
     PlaceSummary,
     PrioritisationScope,
@@ -1433,6 +1436,7 @@ class Annotation:
         experts: ExpertsInForce | None = None,
         field_uses: FieldUses | None = None,
         stations: StationReads | None = None,
+        photo_files: PhotoFiles | None = None,
     ) -> None:
         """Wire the service to the module's file and to the outside services it uses.
 
@@ -1477,6 +1481,8 @@ class Annotation:
                 restriction (UC-43 E8) and the count of proposals (UC-43 E2) read.
             stations: The stations that a sensitive species would protect, which the preview of a
                 rule's effect names (UC-37 main.2).
+            photo_files: Opens the photos that an expert gives, which Media's decoder reads, so
+                an act with a photo that does not open saves nothing (UC-49 E5, E7).
         """
         self._own = own
         self._outbox = outbox
@@ -1496,6 +1502,7 @@ class Annotation:
         self._experts = experts
         self._field_uses = field_uses
         self._stations = stations
+        self._photo_files = photo_files
         self._fields_read = fields_read
         self._species_read = species_read
         self._answer_time = KeptAnswerTime(own.connection)
@@ -2786,9 +2793,12 @@ class Annotation:
         Raises:
             IndividualCodeTaken: The code is taken by an individual of the catalogue, or by one
                 merged or deleted (UC-49 E1, I-16).
+            PhotoUnreadable: A photo she gives cannot be read as an image, so nothing is saved
+                (UC-49 E5).
         """
         if self._find_individual_by_code(draft.species, draft.code) is not None:
             raise IndividualCodeTaken
+        self._refuse_unreadable(draft.photos)
         now = self._clock.now()
         new_individual = Individual.create(
             draft.species,
@@ -12482,10 +12492,13 @@ class Annotation:
         Raises:
             IndividualChangedMeanwhile: Someone else changed the individual after the version she
                 read (UC-49 E3, D-370).
+            PhotoUnreadable: A photo she gives cannot be read as an image, so nothing is saved
+                (UC-49 E7).
         """
         an_individual = self._find_individual(change.individual)
         if an_individual.has_changed_since(change.based_on_version):
             raise IndividualChangedMeanwhile
+        self._refuse_unreadable(change.photos)
         now = self._clock.now()
         revised_individual = an_individual.revise(
             None if change.characteristics is None else set(change.characteristics),
@@ -17806,6 +17819,18 @@ class Annotation:
         10, get_species_threat 2 and list_species_list_ranks 2.
         """
         raise NotImplementedError
+
+    def _refuse_unreadable(self, photos: tuple[PhotoUpload, ...]) -> None:
+        # The check precedes the first record of the act, because a record once written cannot
+        # be taken back, so a photo that does not open saves nothing (UC-49 E5, E7).
+        if not photos:
+            return
+        if self._photo_files is None:
+            message = "no adapter opens the photo files"
+            raise NotImplementedError(message)
+        for upload in photos:
+            if not self._photo_files.opens_as_image(upload.file):
+                raise PhotoUnreadable(upload.file)
 
     def _find_individual_by_code(self, species: SpeciesId, code: str) -> Individual | None:
         """Basic query: returns stored data and changes nothing.

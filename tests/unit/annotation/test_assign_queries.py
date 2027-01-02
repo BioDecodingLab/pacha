@@ -379,8 +379,8 @@ def _hand_back(scene: AssignScene, reason: HandBackReason, *, held: bool) -> Non
             (closing, now, str(scene.assignments["wanda"])),
         )
         connection.execute(
-            "INSERT INTO hand_back (id, reason, note) VALUES (?, ?, ?)",
-            (closing, reason.value, "the photos of a card show the wrong time"),
+            "INSERT INTO hand_back (id, reason, note, arrived_at) VALUES (?, ?, ?, ?)",
+            (closing, reason.value, "the photos of a card show the wrong time", now),
         )
         connection.execute(
             "UPDATE annotation_batch SET held_off_offer = ? WHERE id = ?",

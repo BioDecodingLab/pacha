@@ -97,6 +97,7 @@
   "LineOfVersions": {"roles": ["coordinator", "ML practitioner"], "any_person": false},
   "MappedQuestion": {"roles": ["coordinator"], "any_person": false},
   "MappedQuestionRemoval": {"roles": ["coordinator"], "any_person": false},
+  "MediaShortfall": {"roles": ["annotator", "expert", "specialist", "coordinator"], "any_person": false},
   "Merge": {"roles": ["expert"], "any_person": false},
   "Message": {"roles": ["annotator", "expert", "specialist", "coordinator"], "any_person": false},
   "MessageErasure": {"roles": ["coordinator"], "any_person": false},

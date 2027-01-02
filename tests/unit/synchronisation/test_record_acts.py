@@ -217,6 +217,16 @@ def _without(key: str) -> dict[str, JsonValue]:
             set(WRITERS["ReferencePhoto"]),
             id="a removed photo whose act is null",
         ),
+        # A computer reports only its own person's media, whatever role lets her hold a batch.
+        pytest.param(
+            "MediaShortfall",
+            {"person": str(_AUTHOR)},
+            set(WRITERS["MediaShortfall"]),
+            id="a shortfall of her own media",
+        ),
+        pytest.param(
+            "MediaShortfall", {"person": _OTHER}, set(), id="a shortfall of another person's media"
+        ),
     ],
 )
 def test_a_record_keeps_the_operations_that_can_have_written_its_body(

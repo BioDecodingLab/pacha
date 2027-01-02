@@ -36,10 +36,11 @@ from typing import Final, cast
 
 from pacha.media import store_marks
 from pacha.media.card_files import MediaDigests
-from pacha.media.download_tasks import listed_downloads, take_restarts
+from pacha.media.download_tasks import listed_downloads, stopped_takes, take_restarts
 from pacha.media.ports import Computers, MediaInStore, MediaPorts, MediaStore
 from pacha.media.records import media_recorded_by
 from pacha.media.rules import MINIMUM_FREE_BYTES
+from pacha.media.shortfall import Lack, ShortfallReports
 from pacha.media.store_ports import CloudReach
 from pacha.media.store_rules import Finding, StoreProblem
 from pacha.media.tables import CardMediumRow, MediaRow, TakenBatchRow
@@ -199,7 +200,7 @@ def plan(
     still_needed = {medium.id for media in needed.values() for medium in media}
     taken: set[MediaId] = set()
     wanted: dict[OpenTake, tuple[WantedMedium, ...]] = {}
-    for take in sorted(needed, key=lambda take: (str(take.holder), str(take.batch))):
+    for take in sorted(needed, key=_download_order):
         missing = sorted(
             (m for m in needed[take] if m.id not in held and m.id not in taken),
             key=lambda medium: str(medium.id),
@@ -208,6 +209,11 @@ def plan(
         if missing:
             wanted[take] = tuple(missing)
     return Preparation(frozenset((brought & held) - imported - still_needed), wanted)
+
+
+def _download_order(take: OpenTake) -> tuple[str, str]:
+    """Sort the takes as a run brings them, which ``plan`` and the report of room both follow."""
+    return str(take.holder), str(take.batch)
 
 
 def takes_for(computer: ComputerKeyId, person: PersonId | None) -> dict[Take, RecordId]:
@@ -370,6 +376,40 @@ class _Needs:
         """Give the media whose files no open assignment needs any more."""
         return plan(self.needed, self.brought, self.imported, self.held).removed
 
+    def lacking(self, stopped: frozenset[RecordId], *, running: bool) -> list[Lack]:
+        """Give what each take lacks here, in the order in which a run brings the takes.
+
+        A take that lacks nothing is here too, since its report ends. The takes whose download the
+        person cancelled count, since their media still have no room, and they come last, because
+        no run brings them before she starts them again.
+
+        A download that runs holds only the takes that were there when it started. The takes then
+        go in the order of their records, whose identifiers start with their time, so a batch
+        taken since comes after the ones that are arriving.
+
+        Args:
+            stopped: The records of the takes whose download the person cancelled.
+            running: Whether a download goes on.
+
+        Returns:
+            One item for each open take.
+        """
+
+        def place(take: OpenTake) -> tuple[bool, tuple[str, ...]]:
+            order = (str(take.record),) if running else _download_order(take)
+            return take.record in stopped, order
+
+        ordered = sorted(self.needed, key=place)
+        return [
+            Lack(
+                assignment=take.record,
+                holder=take.holder,
+                batch=take.batch,
+                sizes={m.id: m.size_bytes for m in self.needed[take] if m.id not in self.held},
+            )
+            for take in ordered
+        ]
+
     def here(self, take: OpenTake) -> int:
         """Count the media of a take whose files the local store holds."""
         return sum(1 for medium in self.needed[take] if medium.id in self.held)
@@ -467,6 +507,7 @@ class AssignmentMedia:
         self._own = own
         self._ports = ports
         self._in_store = in_store
+        self._shortfalls = ShortfallReports(own, ports)
 
     def prepare(self) -> None:
         """Remove the files that no open assignment needs, then download the missing ones.
@@ -481,6 +522,9 @@ class AssignmentMedia:
 
     def start(self, apart: WorkApart, reach: CloudReach) -> bool:
         """Remove the files that no open assignment needs, then start the missing ones' download.
+
+        Before the download, the run reports each open assignment whose missing media do not fit
+        above the floor, and ends the report of one whose media fit now (UC-07 E8.1).
 
         The caller's thread is the core's: it reads the module files, removes files and lists the
         tasks, and a thread apart downloads. While a download runs, a later start only removes
@@ -505,8 +549,12 @@ class AssignmentMedia:
             return False
         needs = self._needs()
         remove_files(self._ports.store, needs.leaving())
+        # A batch taken while another downloads is reported at once (UC-07 E8.1).
+        running = apart.runs(DOWNLOAD_WORK)
+        stopped = stopped_takes(self._own, self._ports)
+        self._shortfalls.update(needs.lacking(stopped, running=running))
         # A running download ends its own task, so the list is read only once none runs.
-        if apart.runs(DOWNLOAD_WORK):
+        if running:
             return False
         downloads = self._downloads_left(needs)
         media = {medium.id for download in downloads for medium in download.media}

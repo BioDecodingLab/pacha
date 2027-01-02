@@ -242,6 +242,8 @@ TABLES: Final = Tables(
             '  "room_needed" INTEGER NOT NULL, -- int: the bytes that those media need\n'
             "  -- int: the bytes free above the floor\n"
             '  "room_free_above_floor" INTEGER NOT NULL,\n'
+            '  "assignment" TEXT NOT NULL, -- RecordId: the record that gave her the batch\n'
+            '  "computer" TEXT NOT NULL, -- ComputerKeyId: the computer that reported\n'
             '  PRIMARY KEY ("person", "batch")\n'
             ") STRICT"
         ),
@@ -729,6 +731,8 @@ class MediaShortfallRow(peewee.Model):
     sequences_waiting = peewee.IntegerField()
     room_needed = peewee.IntegerField()
     room_free_above_floor = peewee.IntegerField()
+    assignment = peewee.TextField()
+    computer = peewee.TextField()
 
     class Meta:
         """The table that the model maps."""

@@ -26,6 +26,7 @@ from typing import Final, Literal
 from pydantic import AwareDatetime, Field
 
 from pacha.desktop_shell.audience import NoticeAudience
+from pacha.desktop_shell.media_notices import MediaDidNotFitNotice
 from pacha.desktop_shell.notice_board import (
     NoticeBoard,
     Reading,
@@ -993,5 +994,6 @@ REACTIONS: Final[Mapping[str, tuple[ReactionMaker, ...]]] = MappingProxyType(
         "FolderAccessRemoval": (AccessRemovedNotice,),
         "ModelTiming": (ModelTimingLog,),
         "UploadFailure": (UploadFailedNotice,),
+        "MediaShortfall": (MediaDidNotFitNotice,),
     }
 )

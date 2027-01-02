@@ -5902,7 +5902,8 @@ class FieldRegister:
                 continue
             if meaning is not None:
                 offset = self._typed_offset(changes.imported[visit.id], visit)
-                changes.visits[visit.id] = _VISIT_ANSWERS[meaning](visit, answer, offset)
+                # Revising with no argument keeps each value and derives the clock's error again.
+                changes.visits[visit.id] = _VISIT_ANSWERS[meaning](visit, answer, offset).revise()
                 continue
             kept = self._find_kept_answer(visit.id, choice.question)
             if kept is not None:

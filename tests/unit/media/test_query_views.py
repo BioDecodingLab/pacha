@@ -15,6 +15,7 @@ from pacha.media.query_views import MediaQueryViews
 from pacha.shared_kernel.dtos import PartitionScope, PreparationStage
 from pacha.shared_kernel.enumerations import (
     EvaluationLevel,
+    ScopeLevel,
     StageName,
 )
 from pacha.shared_kernel.identifiers import (
@@ -183,10 +184,11 @@ def _version(name: str) -> DatasetVersion:
     return cast("DatasetVersion", types.SimpleNamespace(name=name))
 
 
-def test_a_partition_request_reaches_the_view_as_its_scope_and_gives_its_sequences() -> None:
+def test_a_batches_level_reaches_the_view_as_its_scope_and_gives_its_sequences() -> None:
     batches = _Batches()
     batches.sequences = {SequenceId(uuid.uuid4())}
-    request = request_of(station_scope(), frozenset())
+    scope = station_scope().model_copy(update={"level": ScopeLevel.BATCHES})
+    request = request_of(scope, frozenset())
 
     found = _adapter(batches).sequences_in(request)
 

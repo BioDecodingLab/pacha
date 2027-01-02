@@ -14,7 +14,7 @@ import datetime as dt
 
 from pacha.media import media_rows
 from pacha.shared_kernel.dtos import PartitionRequest, PreparationStage
-from pacha.shared_kernel.enumerations import EvaluationLevel, InferenceRunState
+from pacha.shared_kernel.enumerations import EvaluationLevel, InferenceRunState, ScopeLevel
 from pacha.shared_kernel.files import OwnRows
 from pacha.shared_kernel.identifiers import (
     BatchCode,
@@ -40,6 +40,7 @@ from pacha.shared_kernel.views import (
     InferenceRunView,
     MessageView,
     SurveyView,
+    deployments_of_scope,
 )
 
 
@@ -117,10 +118,13 @@ class MediaQueryViews:  # pylint: disable=too-many-instance-attributes  # One vi
         return self._surveys.get_deployments(survey)
 
     def sequences_in(self, request: PartitionRequest) -> set[SequenceId]:
-        """Give the sequences of a partition request's scope, from Annotation's file.
+        """Give the sequences of a partition request's scope, each level from its owner's file.
 
-        The view reads the scope alone, so the request's period, filters and ``narrowed_to``
-        narrow nothing here (QR1 in docs/design/media.md).
+        Annotation's file answers a batches level and a released set, and Media leaves out of the
+        set the sequences of a deleted deployment, as the partition does. A level of a survey, of
+        stations or of deployments takes its deployments from the Field register's file and its
+        sequences from Media's own. The request's period, filters and ``narrowed_to`` narrow
+        nothing here (QR1 in docs/design/media.md).
 
         Args:
             request: The request.
@@ -128,7 +132,25 @@ class MediaQueryViews:  # pylint: disable=too-many-instance-attributes  # One vi
         Returns:
             The sequences of its scope.
         """
-        return self._batches.scope_sequences(request.scope)
+        scope = request.scope
+        if scope.level is ScopeLevel.BATCHES:
+            return self._batches.scope_sequences(scope)
+        if scope.level is ScopeLevel.PRIORITISED_SET:
+            return self._live_of(self._batches.scope_sequences(scope))
+        deployments = deployments_of_scope(scope, self._surveys, self._deployments)
+        with self._own.bound():
+            return media_rows.sequences_of_deployments(deployments)
+
+    def _live_of(self, sequences: set[SequenceId]) -> set[SequenceId]:
+        """Keep the sequences whose deployment nobody deleted.
+
+        A released set keeps every sequence that it listed, and a deployment deleted since then
+        stops counting (D-390), so no partition of the set covers its sequences (UC-06 E5.1).
+        """
+        with self._own.bound():
+            places = media_rows.deployments_of_sequences(sequences)
+        live = self._deployments.live_among(set(places.values()))
+        return {sequence for sequence, deployment in places.items() if deployment in live}
 
     def media_of_version(
         self, version: DatasetVersionId, level: EvaluationLevel | None

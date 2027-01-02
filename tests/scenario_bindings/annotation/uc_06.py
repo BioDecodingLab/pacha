@@ -5,8 +5,8 @@ subscriber and the real outbox, with fakes for what Media and the Field register
 D-1066). They are the main flow, V1, V4, E1, E2, E3, E4 and E6. The flows that change or end a
 batch, V2, V6, V8, V9 and V10, run in ``uc_06_changes.py``. V3 cuts a released set in
 ``uc_06_ranked.py``, V5 makes review batches in ``uc_06_review.py``, V7 makes a blind batch in
-``uc_06_blind.py`` and V11 reminds of reopened counts in ``uc_06_reminder.py``. E5 has no world
-yet.
+``uc_06_blind.py`` and V11 reminds of reopened counts in ``uc_06_reminder.py``. E5 repairs photos
+through Media beside the partition, in ``uc_06_repair.py``.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -18,7 +18,7 @@ import itertools
 import re
 import uuid
 from collections.abc import Callable, Collection, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -68,6 +68,7 @@ from tests.scenario_bindings.annotation.uc_06_changes import FLOWS as CHANGE_FLO
 from tests.scenario_bindings.annotation.uc_06_changes import ChangeSteps
 from tests.scenario_bindings.annotation.uc_06_ranked import RankedSteps
 from tests.scenario_bindings.annotation.uc_06_reminder import ReminderSteps
+from tests.scenario_bindings.annotation.uc_06_repair import RepairSteps
 from tests.scenario_bindings.annotation.uc_06_review import ReviewSteps
 from tests.support.annotation import PartitionWorld, station_scope
 from tests.support.clock import START
@@ -87,11 +88,8 @@ from tests.support.partition_data import (
 
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
 _MINE: Final = (
-    frozenset({"main", "V1", "V3", "V4", "V5", "V7", "V11", "E1", "E2", "E3", "E4", "E6"})
+    frozenset({"main", "V1", "V3", "V4", "V5", "V7", "V11", "E1", "E2", "E3", "E4", "E5", "E6"})
     | CHANGE_FLOWS
-)
-_WAITING: Final = (
-    "its world is not written yet: no world joins the repair of a photo in Media to the partition"
 )
 _FIELDS: Final = {
     "species": "Especie",
@@ -167,6 +165,8 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
     """
 
     world: PartitionWorld
+    folder: Path
+    stack: ExitStack
     alma: PersonId = field(default_factory=lambda: person("Alma"))
     bruna: PersonId = field(default_factory=lambda: person("Bruna"))
     scope: PartitionScope = field(init=False)
@@ -195,6 +195,7 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
     blind: BlindSteps = field(init=False)
     ranked: RankedSteps = field(init=False)
     reminder: ReminderSteps = field(init=False)
+    repair: RepairSteps = field(init=False)
 
     def __post_init__(self) -> None:
         """Make the steps of V3, V5, V7, V11 and the later changes over this world."""
@@ -203,6 +204,7 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
         self.blind = BlindSteps(self)
         self.ranked = RankedSteps(self)
         self.reminder = ReminderSteps(self)
+        self.repair = RepairSteps(self, self.folder, self.stack)
 
     @staticmethod
     def deployment_scope(code: str) -> PartitionScope:
@@ -229,6 +231,15 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
     def conflict_is_bruna_since_ten(self) -> None:
         """Read that Bruna holds the level of the scope since 10:00, with every field."""
         self._conflict_is_bruna_on(self.scope, 10, 0)
+
+    def ask_for_batches(self) -> None:
+        """Make the reads that open a request, take the lock and read the proposal."""
+        self._read_the_choices()
+        self._lock_and_propose()
+
+    def request(self) -> PartitionRequest:
+        """Give the request that Alma is making."""
+        return self._request()
 
     def new_lock(self) -> PartitionLockId:
         """Give a new lock identifier of the fake clock's time."""
@@ -262,16 +273,18 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
 
     def _run(self, keyword: Keyword, step: Step) -> None:
         if step.flow not in _MINE:
-            pytest.skip(f"pending: UC-06 flow {step.flow}: {_WAITING}")
-        if step.flow == "V5" and self.review.run(keyword, step):
-            return
-        if step.flow == "V7" and self.blind.run(keyword, step):
-            return
-        if step.flow == "V3" and self.ranked.run(keyword, step):
-            return
-        if step.flow == "V11" and self.reminder.run(keyword, step):
-            return
-        if step.flow in CHANGE_FLOWS and self.changes.run(keyword, step):
+            pytest.skip(f"pending: UC-06 flow {step.flow} has no binding")
+        # Each flow whose steps need a world of their own, tried before the shared registry.
+        flows: dict[str, Callable[[Keyword, Step], bool]] = {
+            "E5": self.repair.run,
+            "V3": self.ranked.run,
+            "V5": self.review.run,
+            "V7": self.blind.run,
+            "V11": self.reminder.run,
+            **dict.fromkeys(CHANGE_FLOWS, self.changes.run),
+        }
+        flow = flows.get(step.flow)
+        if flow is not None and flow(keyword, step):
             return
         for registered, pattern, method in _REGISTRY:
             found = pattern.fullmatch(step.text)
@@ -1216,6 +1229,6 @@ class PartitionScenario:  # pylint: disable=too-many-instance-attributes,too-man
 @contextmanager
 def open_world(folder: Path) -> Iterator[PartitionScenario]:
     """Open the module of one invented computer in the folder."""
-    with PartitionWorld.open(folder) as world:
+    with ExitStack() as stack, PartitionWorld.open(folder) as world:
         world.clock.advance(dt.timedelta(0))
-        yield PartitionScenario(world)
+        yield PartitionScenario(world, folder, stack)

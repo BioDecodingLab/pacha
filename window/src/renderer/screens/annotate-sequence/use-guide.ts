@@ -2,10 +2,11 @@
  * The guide of a first sequence: asked once for her assignment, closed for good with
  * close_guide, and shown again from «Atajos» (UC-02 V18).
  *
- * This screen asks list_guide_parts only for the guide of a first sequence, which gives no part
- * once she has closed it. A later showing therefore takes every part of the screen, without the
- * proposals in a blind batch. The operation also gives each part a line and a key, which the
- * screen leaves out: the texts of the Figma frames are the ones she reads.
+ * Both showings take the parts from list_guide_parts, so a blind batch never shows the part on
+ * proposals (UC-02 V17.1). The screen asks with from_help false for a first sequence, which gives
+ * no part once she has closed the guide, and with from_help true from «Atajos». The operation also
+ * gives each part a line and a key, which the screen leaves out: the texts of the Figma frames are
+ * the ones she reads.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -14,14 +15,6 @@ import { CallOutcome } from '../../api/local-api.ts';
 import { useLocalApi } from '../../api/LocalApiContext.tsx';
 import type { GuidePartName } from './proposal-texts.ts';
 import type { SequenceToAnswer } from './sequence-view.ts';
-
-const EVERY_PART: readonly GuidePartName[] = [
-  'Media',
-  'Tracks',
-  'ModelProposals',
-  'Timeline',
-  'Answer',
-];
 
 /** What the hook gives. */
 export interface GuideState {
@@ -78,11 +71,14 @@ export function useGuide(
       setOpen(undefined);
     },
     replay: () => {
-      const blind = sequence?.blind === true;
-      setOpen({
-        parts: EVERY_PART.filter((part) => !(blind && part === 'ModelProposals')),
-        first: false,
-      });
+      // A call that fails opens nothing, and the button in «Atajos» stays, so she asks again.
+      void api
+        .call('/annotation/list_guide_parts', { annotator, assignment, from_help: true })
+        .then((result) => {
+          if (result.outcome === CallOutcome.Done) {
+            setOpen({ parts: result.answer.map((each) => each.part), first: false });
+          }
+        });
     },
   };
 }

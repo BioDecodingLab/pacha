@@ -291,6 +291,24 @@ class BackupPort(Protocol):
         """
 
 
+class PhotoFiles(Protocol):
+    """Opens the files of the photos that an expert gives, which Media reads later.
+
+    Annotation decodes no image itself, so the local API plugs in Media's decoder (C12 and C14
+    of D-1066).
+    """
+
+    def opens_as_image(self, file: str) -> bool:
+        """Tell whether the file exists and holds an image that PACHA can read.
+
+        Args:
+            file: The file as the expert gave it.
+
+        Returns:
+            False for a missing, unreadable, damaged or cut file, and for another kind of file.
+        """
+
+
 class Outbox(Protocol):
     """Takes the records of one act, which the command of Annotation hands over.
 

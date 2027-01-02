@@ -117,6 +117,13 @@ _IN_FORCE: Final = (
     "behaviour, in force, and Annotation keeps them so that an effect compares with them"
 )
 
+# A release clears the hold of a hand-back that arrived before it, in either order of handing, so
+# both keep their arrival (UC-05 V5, D-1091).
+_BATCH_HOLD: Final = (
+    "the arbiter's ruling of 24 December 2026 under D-1114: a counted hand-back for a problem "
+    "with the media holds its batch off the offer, and a release that arrives later clears it"
+)
+
 ADDITIONS: Final[tuple[Addition, ...]] = (
     Addition(
         "annotation_batch",
@@ -159,6 +166,11 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             flag("counts", "bool: 0 once the arrival check refused it"),
         ),
         indexes=(("batch",),),
+    ),
+    Addition(
+        "annotation_batch_version",
+        _BATCH_HOLD,
+        (optional("arrived_at", "TEXT", "Optional[DateTime] (D-1091): none while it waits"),),
     ),
     Addition(
         "answer",
@@ -630,6 +642,11 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
         (required("arrived_stamp", "TEXT", "DateTime (D-1091): its arrival"),),
     ),
     _counts_on_its_animal("give_back"),
+    Addition(
+        "hand_back",
+        _BATCH_HOLD,
+        (required("arrived_at", "TEXT", "DateTime (D-1091): its arrival"),),
+    ),
     Addition(
         "held_field",
         "D-941: a field that its holder passed to nobody is never offered to her again, and a "

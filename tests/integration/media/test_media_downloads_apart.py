@@ -163,7 +163,8 @@ def test_a_fault_that_no_rule_names_fails_one_download_and_the_next_batch_still_
     laptop.add_batch()
     laptop.take()
     laptop.take(SECOND_BATCH)
-    laptop.store.faults = 1
+    # The report on media that do not fit asks the disk first, and the download after it.
+    laptop.store.faults = 2
     laptop.start()
     states = laptop.states()
     failure = laptop.world.failure_of(laptop.failed())

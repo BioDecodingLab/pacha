@@ -175,4 +175,5 @@ export const FAILURE_TEXTS = {
   notBuilt: 'Esta parte de PACHA todavía no está construida.',
   unavailable: 'PACHA no puede hacerlo ahora. Vuelve a intentar.',
   fault: 'Algo falló en PACHA. Vuelve a intentar.',
+  unreadable: (file: string) => `«${file}» no se puede leer como imagen. No se guardó nada.`,
 } as const;

@@ -6,13 +6,17 @@ property test checks that the order in which a computer received the versions ch
 (D-694, C52 of D-1079).
 """
 
+import dataclasses
+import datetime as dt
 import uuid
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.annotation.batch_versions import BatchInForce, BatchVersion, in_force
 from pacha.shared_kernel.identifiers import RecordId
+from pacha.shared_kernel.values import ArrivalKey
 
 # The batch's first record has the smallest identifier, since every later version is made after it.
 _BATCH = RecordId(uuid.UUID(int=1))
@@ -121,3 +125,41 @@ def test_the_order_in_which_the_versions_arrive_changes_nothing(
     assert in_force(shuffled) == in_force(versions)
     shown = in_force(versions).record
     assert shown is None or any(v.record == shown and v.counts for v in versions)
+
+
+def _arrived(minute: int) -> ArrivalKey:
+    # The invented hour in which each record of these tests receives its notary stamp.
+    return ArrivalKey(dt.datetime(2026, 1, 1, 9, minute, tzinfo=dt.UTC), _id(minute))
+
+
+def test_a_refused_release_whose_rival_is_in_force_clears_no_later_hand_back() -> None:
+    counted = dataclasses.replace(_release(10), arrived=_arrived(1))
+    refused = dataclasses.replace(_release(20, counts=False), arrived=_arrived(3))
+
+    shown = in_force([counted, refused], [_arrived(2)])
+
+    assert shown == BatchInForce(held_off_offer=True, record=_id(10))
+
+
+@pytest.mark.parametrize(
+    ("hold", "held"),
+    [(5, False), (20, True)],
+    ids=["a hold of a smaller record", "a hold of a greater record"],
+)
+def test_a_tie_of_stamps_is_broken_by_the_records_identifiers(hold: int, *, held: bool) -> None:
+    # Every computer orders two records with one stamp by their identifiers (D-1091).
+    stamp = _arrived(1).stamp
+    release = dataclasses.replace(_release(10), arrived=ArrivalKey(stamp, _id(10)))
+
+    shown = in_force([release], [ArrivalKey(stamp, _id(hold))])
+
+    assert shown.held_off_offer is held
+
+
+def test_of_two_releases_around_a_hand_back_the_later_one_decides() -> None:
+    earlier = dataclasses.replace(_release(10), arrived=_arrived(1))
+    later = dataclasses.replace(_release(20, _id(10)), arrived=_arrived(3))
+
+    shown = in_force([earlier, later], [_arrived(2)])
+
+    assert shown == BatchInForce(held_off_offer=False, record=_id(20))

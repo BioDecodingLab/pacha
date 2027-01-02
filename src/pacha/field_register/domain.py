@@ -1875,6 +1875,27 @@ class Station:
         raise NotImplementedError
 
 
+def _error_on_arrival(
+    moment: dt.datetime, *, found_wrong: bool | None, shown: dt.datetime | None
+) -> dt.timedelta | None:
+    """Give the clock's error that a visit's two answers record, the camera's time minus its own.
+
+    Args:
+        moment: The visit's time, on the team's clock.
+        found_wrong: Whether the team found the camera's clock wrong; None without an answer.
+        shown: The time the camera showed before the team corrected it; None without one.
+
+    Returns:
+        None without an answer, or for a wrong clock whose time nobody wrote down; zero for a
+        clock found right (D-1036).
+    """
+    if found_wrong is None:
+        return None
+    if not found_wrong:
+        return dt.timedelta(0)
+    return None if shown is None else shown - moment
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # The class diagram gives each attribute.
 class Visit:
@@ -1929,8 +1950,11 @@ class Visit:
         if purposes:
             message = "a visit typed by hand records no purposes (D-655)"
             raise ValueError(message)
-        # A visit without an Epicollect entry counts as added by hand (D-665), and a visit
-        # without control photos shows no clock error yet (D-911); the import changes both.
+        # A visit without an Epicollect entry counts as added by hand (D-665), which the import
+        # changes. clock_disagrees stays false here, because two of its three causes need what a
+        # visit lacks: its control photos (D-911) and the organisation's tolerance. The third
+        # cause, her answer that the clock was wrong (D-1036), stays in clock_found_wrong, so a
+        # reader of the flag reads that answer too.
         return cls(
             id=VisitId(uuid.uuid4()),
             moment=moment,
@@ -1942,7 +1966,9 @@ class Visit:
             camera_time_before_correction=camera_time_before_correction,
             added_by_hand=True,
             clock_disagrees=False,
-            clock_offset_on_arrival=None,
+            clock_offset_on_arrival=_error_on_arrival(
+                moment, found_wrong=clock_found_wrong, shown=camera_time_before_correction
+            ),
             card_taken_out=card_taken_out,
             card_put_in=card_put_in,
             deployment=deployment.id,
@@ -1964,8 +1990,9 @@ class Visit:
         Steps that call it: confirm_visit_changes 10 and confirm_visit_changes 13.
 
         An argument left None keeps the visit's value, so a call changes only what it names.
+        The error on arrival follows the visit's time and its two answers on the clock (D-1036).
         """
-        return replace(
+        revised = replace(
             self,
             moment=self.moment if moment is None else moment,
             action=self.action if action is None else action,
@@ -1978,6 +2005,14 @@ class Visit:
             else camera_time_before_correction,
             card_taken_out=self.card_taken_out if card_taken_out is None else card_taken_out,
             card_put_in=self.card_put_in if card_put_in is None else card_put_in,
+        )
+        return replace(
+            revised,
+            clock_offset_on_arrival=_error_on_arrival(
+                revised.moment,
+                found_wrong=revised.clock_found_wrong,
+                shown=revised.camera_time_before_correction,
+            ),
         )
 
     def destroy(self) -> RemovalRecord:

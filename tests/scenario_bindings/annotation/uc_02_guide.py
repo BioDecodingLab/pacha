@@ -5,13 +5,11 @@ after three parts, and it does not show again by itself (UC-02 V18.1). From the 
 it with ``from_help``, which gives the parts again (D-1114).
 """
 
-from typing import TYPE_CHECKING, Final, NoReturn
-
-import pytest
+from typing import TYPE_CHECKING, Final
 
 from pacha.shared_kernel.dtos import GuidePart
 from pacha.shared_kernel.enumerations import GuidePartName
-from tests.acceptance.steps.scenario import PENDING, Step
+from tests.acceptance.steps.scenario import Step
 from tests.support.answers import AnswerScene
 
 if TYPE_CHECKING:
@@ -94,7 +92,7 @@ class GuideSteps:
         if read is not None:
             return read()
         if step.text == "PACHA shows the guide":
-            self._from_the_help(step)
+            return self._from_the_help()
         return None
 
     def _in_order(self) -> bool:
@@ -107,8 +105,8 @@ class GuideSteps:
     def _closed(self) -> bool:
         return self.list_parts(from_help=False) == []
 
-    def _from_the_help(self, step: Step) -> NoReturn:
-        pytest.skip(
-            f"{PENDING} UC-02 flow {step.flow}: the task AM-FLOWS reads the guide that the help"
-            f" shows, which list_guide_parts gave as {self.shown!r}"
-        )
+    def _from_the_help(self) -> bool:
+        # She closed the guide a week ago, so only a request from the help gives its parts, and it
+        # gives the same five (UC-02 V18.1).
+        parts = self.list_parts(from_help=True)
+        return parts == self.shown and [each.part for each in parts] == list(GuidePartName)

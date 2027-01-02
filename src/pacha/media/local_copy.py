@@ -109,6 +109,25 @@ def without_metadata(content: bytes) -> bytes | None:
     return output.getvalue()
 
 
+def opens_as_image(content: bytes) -> bool:
+    """Tell whether the bytes decode whole as a photo, by the decoders that make its kept copy.
+
+    An act that refuses a photo must agree with the copy that Media keeps later, so both read
+    with ``_decoded`` (UC-49 E5, E7).
+
+    Args:
+        content: The photo's bytes, as the expert gave it.
+
+    Returns:
+        False when neither Pillow nor pi-heif decodes every pixel.
+    """
+    try:
+        _decoded(content).close()
+    except _NOT_DECODED:
+        return False
+    return True
+
+
 def _decoded(content: bytes) -> Image.Image:
     """Decode a photo with Pillow, or with pi-heif when Pillow does not know its format."""
     try:

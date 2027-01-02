@@ -7,9 +7,11 @@ import pytest
 
 from pacha.annotation.errors import (
     CharacteristicAlreadyListed,
+    IndividualChangedMeanwhile,
     IndividualCodeTaken,
     IndividualMergedOrDeleted,
     IndividualStillCounted,
+    PhotoUnreadable,
 )
 from pacha.shared_kernel.dtos import IndividualChange
 from pacha.shared_kernel.enumerations import Flank
@@ -278,3 +280,42 @@ def test_an_individual_or_a_characteristic_that_the_catalogue_lacks_names_nothin
             world.service.update_characteristic(
                 EXPERT, CharacteristicId(uuid.UUID(int=0x405)), "A white patch on the chest"
             )
+
+
+class _SecondDoesNotOpen:
+    """Opens every photo but the right flank, so the first one alone would be saved."""
+
+    def opens_as_image(self, file: str) -> bool:
+        return file != "right-flank.jpg"
+
+
+def test_one_photo_that_does_not_open_saves_nothing_and_is_named(tmp_path: Path) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        catalogue = Catalogue(world)
+        world.photo_files = _SecondDoesNotOpen()
+        world.service = world.wired(world.media)
+        written = len(world.outbox.appended)
+
+        with pytest.raises(PhotoUnreadable) as refused:
+            world.service.create_individual(EXPERT, catalogue.draft("Bear 1", photos=both_flanks()))
+
+        assert refused.value.file == "right-flank.jpg"
+        # A log keeps messages, and a path names the folders of a person's computer.
+        assert "right-flank" not in str(refused.value)
+        assert len(world.outbox.appended) == written
+
+
+def test_a_change_made_meanwhile_is_named_before_a_photo_that_does_not_open(
+    tmp_path: Path,
+) -> None:
+    # She reads the individual again before she corrects the photo (UC-49 E3, E7).
+    with PartitionWorld.open(tmp_path) as world:
+        catalogue = Catalogue(world)
+        bear = catalogue.individual(catalogue.draft("Bear 1"))
+        stale = catalogue.change(bear, photos=both_flanks())
+        world.service.update_individual(EXPERT, catalogue.change(bear, description="scarred"))
+        world.photo_files = _SecondDoesNotOpen()
+        world.service = world.wired(world.media)
+
+        with pytest.raises(IndividualChangedMeanwhile):
+            world.service.update_individual(EXPERT, stale)

@@ -21,8 +21,8 @@ Each flow has the steps of one of five worlds, or reports pending:
   exchange and which this world of Annotation alone does not hold.
 - V4 and E1 to E7 leave the coordinator with nothing assigned or refuse a person, in
   ``RefusalFlows``.
-- E8 reports pending for the record that carries a shortfall report to the coordinators'
-  computers, which no task builds (QR8 in docs/design/media.md).
+- E8 runs Annotation's world beside Media's laptop of the person, whose computer lacks room, and
+  the shell that lists the notice, in ``ShortfallFlows``.
 
 A typed value reaches the service through the local API's strict input, as the window sends it.
 """
@@ -49,6 +49,7 @@ from tests.scenario_bindings.annotation.assign_flows import AssignFlows
 from tests.scenario_bindings.annotation.hand_over_flows import HandOverFlows
 from tests.scenario_bindings.annotation.review_flows import ReviewFlows
 from tests.scenario_bindings.annotation.uc_07_refusals import RefusalFlows
+from tests.scenario_bindings.annotation.uc_07_shortfall import ShortfallFlows
 from tests.support.annotation import PartitionWorld
 from tests.support.take import Scene
 
@@ -248,31 +249,32 @@ _ASSIGN_FLOWS: Final = frozenset({"main", "V6", "V8", "V9"})
 _HAND_OVER_FLOWS: Final = frozenset({"V1", "V2", "V5"})
 _REVIEW_FLOW: Final = "V3"
 _REFUSAL_FLOWS: Final = frozenset({"V4", "E1", "E2", "E3", "E4", "E5", "E6", "E7"})
-_PENDING: Final = (
-    "the record that carries a shortfall report to the coordinators' computers, which no task"
-    " builds (QR8 in docs/design/media.md)"
-)
+_SHORTFALL_FLOW: Final = "E8"
 
 
 class UC07World:
     """The world of every flow of UC-07, which hands each step to the world of its flow.
 
-    A flow that no world binds reports pending, naming the task that binds it.
+    A flow that no world binds reports pending.
     """
 
-    def __init__(self, notice: NoticeWorld, flows: AssignFlows, stack: ExitStack) -> None:
+    def __init__(
+        self, notice: NoticeWorld, flows: AssignFlows, stack: ExitStack, folder: Path
+    ) -> None:
         """Keep the worlds, which share one wired module.
 
         Args:
             notice: The world of the flows that change the days of the notice.
             flows: The world of the flows that assign batches.
             stack: Closes at the scenario's end what a flow opens beside the module.
+            folder: A folder of the scenario's own, for the files beside the module.
         """
         self._notice = notice
         self._flows = flows
         self._hand_over = HandOverFlows(flows, stack)
         self._review = ReviewFlows(flows)
         self._refusals = RefusalFlows(flows)
+        self._shortfall = ShortfallFlows(flows, stack, folder)
 
     @classmethod
     @contextmanager
@@ -291,11 +293,11 @@ class UC07World:
             ExitStack() as stack,
         ):
             scene = Scene(world)
-            yield cls(NoticeWorld(scene), AssignFlows(scene), stack)
+            yield cls(NoticeWorld(scene), AssignFlows(scene), stack, folder)
 
     def _world_of(
         self, step: Step
-    ) -> "NoticeWorld | AssignFlows | HandOverFlows | ReviewFlows | RefusalFlows":
+    ) -> "NoticeWorld | AssignFlows | HandOverFlows | ReviewFlows | RefusalFlows | ShortfallFlows":
         if step.flow in _NOTICE_FLOWS:
             return self._notice
         if step.flow in _ASSIGN_FLOWS:
@@ -304,9 +306,10 @@ class UC07World:
             return self._hand_over
         if step.flow == _REVIEW_FLOW:
             return self._review
-        if step.flow in _REFUSAL_FLOWS:
-            return self._refusals
-        return pytest.skip(f"{PENDING} UC-07 flow {step.flow} waits for {_PENDING}")
+        if step.flow in _REFUSAL_FLOWS | {_SHORTFALL_FLOW}:
+            # E8 refuses too, and needs Media's laptop beside Annotation's world.
+            return self._shortfall if step.flow == _SHORTFALL_FLOW else self._refusals
+        return pytest.skip(f"{PENDING} UC-07 flow {step.flow} is bound by no world")
 
     def given(self, step: Step) -> None:
         """Build the state that a Given step states, in the world of its flow.

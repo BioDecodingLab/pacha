@@ -18322,9 +18322,11 @@ export interface components {
         CreateIndividualRefusal: {
             /**
              * Exception
-             * @constant
+             * @enum {string}
              */
-            exception: "IndividualCodeTaken";
+            exception: "IndividualCodeTaken" | "PhotoUnreadable";
+            /** File */
+            file?: string | null;
         };
         /** CreateObservationFieldInput */
         CreateObservationFieldInput: {
@@ -37349,9 +37351,11 @@ export interface components {
         UpdateIndividualRefusal: {
             /**
              * Exception
-             * @constant
+             * @enum {string}
              */
-            exception: "IndividualChangedMeanwhile";
+            exception: "IndividualChangedMeanwhile" | "PhotoUnreadable";
+            /** File */
+            file?: string | null;
         };
         /** UpdateObservationFieldInput */
         UpdateObservationFieldInput: {

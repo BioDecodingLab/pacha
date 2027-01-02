@@ -1,4 +1,7 @@
-"""The versions of an annotation batch, and the rule that picks the version in force (UC-07 V9).
+"""The versions of an annotation batch, its hold off the offer, and the rule that picks both.
+
+A hand-back for a problem with the media holds the batch off the offer until a coordinator
+releases it (UC-05 V5, UC-07 V9).
 
 A release of a batch held off the offer is a new ``AnnotationBatch`` record that supersedes the
 batch's last version (D-265, D-580). Two coordinators may release one batch on two computers, and
@@ -8,15 +11,22 @@ order. The module's file therefore keeps every later version of a batch in
 Every computer keeps the same versions, so every computer and every replay shows the same row
 (D-694, C52 of D-1079).
 
+The hold follows from the rows of the counted hand-backs and from the releases, compared by
+arrival (D-1091, the arbiter's ruling of 24 December 2026 under D-1114).
+
 The rule reads no file and no clock, so a test checks it on any set of versions.
 """
 
+import datetime as dt
 import sqlite3
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from pacha.shared_kernel.enumerations import HandBackReason
+from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import BatchId, RecordId
+from pacha.shared_kernel.values import ArrivalKey
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,12 +40,14 @@ class BatchVersion:
         held_off_offer: Whether the version holds the batch off the offer; a release clears it.
         counts: True while the record waits or once it counted; False once the arrival check
             refused it.
+        arrived: The record's arrival key, or None while the record waits.
     """
 
     record: RecordId
     supersedes: RecordId
     held_off_offer: bool
     counts: bool
+    arrived: ArrivalKey | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +64,9 @@ class BatchInForce:
     record: RecordId | None
 
 
-def in_force(versions: Iterable[BatchVersion]) -> BatchInForce:
+def in_force(
+    versions: Iterable[BatchVersion], media_holds: Iterable[ArrivalKey] = ()
+) -> BatchInForce:
     """Give a batch's hold off the offer and its version in force from its later versions.
 
     A version that replaces another, directly or through versions that lost, comes after it,
@@ -69,8 +83,15 @@ def in_force(versions: Iterable[BatchVersion]) -> BatchInForce:
     offer. Had R2 replaced R1 after a second hold, R2 would come after R1 and release that
     hold, so the loss of R1 would leave R2 in force too.
 
+    A counted hand-back for a problem with the media holds the batch too, until a counted release
+    arrives after it. A release that waits has no stamp yet and will get one later than every
+    hold that its coordinator saw, so it releases them all. A hand-back that arrives after a
+    release holds the batch again, whichever of the two the computer handles first.
+
     Args:
         versions: Every later version of one batch that the module's file keeps.
+        media_holds: The arrival keys of the batch's counted hand-backs for a problem with the
+            media.
 
     Returns:
         The hold and the version in force; with no counted version, the batch's first record
@@ -91,9 +112,22 @@ def in_force(versions: Iterable[BatchVersion]) -> BatchInForce:
         and (in_force_record is None or version.supersedes == in_force_record)
         for version in kept.values()
     )
+    held = held_again or _held_by_a_hand_back(media_holds, kept.values())
     if latest is None:
-        return BatchInForce(held_off_offer=held_again, record=None)
-    return BatchInForce(held_off_offer=held_again or latest.held_off_offer, record=latest.record)
+        return BatchInForce(held_off_offer=held, record=None)
+    return BatchInForce(held_off_offer=held or latest.held_off_offer, record=latest.record)
+
+
+def _held_by_a_hand_back(holds: Iterable[ArrivalKey], versions: Iterable[BatchVersion]) -> bool:
+    releases = [each for each in versions if each.counts and not each.held_off_offer]
+    if any(release.arrived is None for release in releases):
+        return False
+    latest = max((each.arrived for each in releases if each.arrived is not None), default=None)
+    return any(latest is None or hold > latest for hold in holds)
+
+
+def _arrival(stamp: object, record: object) -> ArrivalKey:
+    return ArrivalKey(dt.datetime.fromisoformat(str(stamp)), RecordId(uuid.UUID(str(record))))
 
 
 def _replaced(
@@ -134,35 +168,56 @@ class BatchVersionRows:
             batch: The annotation batch that the version names.
             version: The version, as its record and the arrival check give it.
         """
+        stamp = None if version.arrived is None else to_column(version.arrived.stamp)
         self._connection.execute(
             "INSERT OR REPLACE INTO annotation_batch_version"
-            " (id, batch, supersedes, held_off_offer, counts) VALUES (?, ?, ?, ?, ?)",
+            " (id, batch, supersedes, held_off_offer, counts, arrived_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
             (
                 str(version.record),
                 str(batch),
                 str(version.supersedes),
                 int(version.held_off_offer),
                 int(version.counts),
+                stamp,
             ),
         )
-        self._show(batch)
+        self.show(batch)
 
-    def _show(self, batch: BatchId) -> None:
-        # The row follows from every kept version, the one just kept included, so a second
-        # handing writes the same values.
+    def show(self, batch: BatchId) -> None:
+        """Write the batch's hold and version in force from everything that the file keeps.
+
+        A second handing writes the same values, and a batch that the file holds no row of, such
+        as a review batch, changes nothing.
+
+        Args:
+            batch: The batch.
+        """
         rows = self._connection.execute(
-            "SELECT id, supersedes, held_off_offer, counts FROM annotation_batch_version"
-            " WHERE batch = ?",
+            "SELECT id, supersedes, held_off_offer, counts, arrived_at"
+            " FROM annotation_batch_version WHERE batch = ?",
             (str(batch),),
         ).fetchall()
+        # A hand-back has a row only once it counted, so each row holds (UC-05 E2, D-370).
+        holds = self._connection.execute(
+            "SELECT h.arrived_at, h.id FROM hand_back h"
+            " JOIN assignment_closing c ON c.id = h.id"
+            " JOIN batch_assignment b ON b.id = c.assignment"
+            " WHERE b.batch = ? AND h.reason = ?",
+            (str(batch), HandBackReason.A_PROBLEM_WITH_THE_MEDIA.value),
+        ).fetchall()
         shown = in_force(
-            BatchVersion(
-                record=RecordId(uuid.UUID(str(row[0]))),
-                supersedes=RecordId(uuid.UUID(str(row[1]))),
-                held_off_offer=bool(row[2]),
-                counts=bool(row[3]),
-            )
-            for row in rows
+            (
+                BatchVersion(
+                    record=RecordId(uuid.UUID(str(row[0]))),
+                    supersedes=RecordId(uuid.UUID(str(row[1]))),
+                    held_off_offer=bool(row[2]),
+                    counts=bool(row[3]),
+                    arrived=None if row[4] is None else _arrival(row[4], row[0]),
+                )
+                for row in rows
+            ),
+            [_arrival(stamp, record) for stamp, record in holds],
         )
         self._connection.execute(
             "UPDATE annotation_batch SET held_off_offer = ?, record = ? WHERE id = ?",

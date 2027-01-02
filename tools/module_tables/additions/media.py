@@ -182,8 +182,9 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
     ),
     # A computer that refuses the media of an assignment tells the coordinators with the
     # person, the batch and the figures (UC-07 E8.1). The design names no record for the
-    # report, so the table holds what a later task's reaction writes, and the query only reads
-    # it (QR8 in docs/design/media.md).
+    # report, so the arbiter ruled the record MediaShortfall, whose handler writes the row
+    # (D-1114). The row keeps the assignment, so a batch taken again reports again, and the
+    # computer, which alone may end its report.
     Addition(
         "media_shortfall",
         "shortfall report (UC-07 E8.1)",
@@ -193,6 +194,8 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             required("sequences_waiting", "INTEGER", "int: the sequences that wait for media"),
             required("room_needed", "INTEGER", "int: the bytes that those media need"),
             required("room_free_above_floor", "INTEGER", "int: the bytes free above the floor"),
+            required("assignment", "TEXT", "RecordId: the record that gave her the batch"),
+            required("computer", "TEXT", "ComputerKeyId: the computer that reported"),
         ),
         key=("person", "batch"),
     ),
