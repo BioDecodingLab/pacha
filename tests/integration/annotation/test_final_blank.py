@@ -20,7 +20,13 @@ import pytest
 from pacha.annotation.defaults import FieldRole
 from pacha.annotation.sequence_fields import field_identifier, insert_field_row
 from pacha.shared_kernel.dtos import AssignmentEffect, BatchEffect, ExpertsCheckSetting
-from pacha.shared_kernel.enumerations import AssignmentState, FieldState, ReviewReason, Role
+from pacha.shared_kernel.enumerations import (
+    AssignmentState,
+    FieldState,
+    MembershipEnd,
+    ReviewReason,
+    Role,
+)
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchCode,
@@ -201,7 +207,10 @@ def test_a_batch_counts_a_sequence_that_is_final_as_blank_as_complete(
         # The other sequence asks the same as a sequence that nobody answered, and the empty one
         # asks nothing more.
         fields = len(world.rows("SELECT 1 FROM annotation_batch_asked_fields"))
+        progress = world.service.get_batch_to_distribute(reader, batch).field_progress
         assert (share_before, share) == (0.0, 0.5)
+        # The blank stands for every field of its sequence, those without an answer included.
+        assert [each.final for each in progress] == [1] * fields
         assert needed == 3 * fields < needed_before
 
 
@@ -264,7 +273,34 @@ def test_a_final_blank_enters_the_draw_beside_a_withdrawn_animal_and_a_field_wit
         assert _drawn(world) == [(reason.value, 1, None) for reason in _DRAW_REASONS]
 
 
-def test_a_final_blank_asks_for_an_open_row_of_another_animal_until_an_expert_reopens_it(
+def test_an_experts_blank_frees_the_sequence_whose_animal_one_person_reported(
+    tmp_path: Path,
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        sequence = AnsweredSequence(world, tmp_path)
+        batch = sequence.batch
+        alone, *others = [batch.take() for _ in range(5)]
+        sequence.save(alone, "Animal")
+        for voter in others:
+            sequence.save(voter, BLANK)
+        batch.arrive_waiting()
+        ((before,),) = world.rows("SELECT held FROM batch_membership")
+
+        sequence.save(sequence.take_as_expert(), BLANK)
+        batch.arrive_waiting()
+
+        # The rows of the animal wait until the blank falls (D-277), and the batch asks nothing.
+        animal = world.rows(
+            "SELECT DISTINCT state FROM field_of_a_sequence WHERE track IS NOT NULL"
+        )
+        reading = world.service.get_batch_to_distribute(coordinator(world), batch.offer.batch)
+        stays = world.rows("SELECT held, freed_because FROM batch_membership")
+        assert before == 1
+        assert stays == [(0, MembershipEnd.COMPLETE.value)]
+        assert (animal, reading.answers_needed) == ([(FieldState.OPEN.value,)], 0)
+
+
+def test_a_final_blank_asks_nobody_for_the_open_row_of_an_animal(
     tmp_path: Path,
 ) -> None:
     with PartitionWorld.open(tmp_path) as world:
@@ -276,19 +312,12 @@ def test_a_final_blank_asks_for_an_open_row_of_another_animal_until_an_expert_re
         with world.own.transaction() as connection:
             insert_field_row(connection, row, (batch.sequence, field, another), "[]")
 
-        def needed_while(*, reopened: bool) -> int:
-            with world.by_hand() as rows:
-                rows.execute(
-                    "UPDATE field_of_a_sequence SET state = ?, reopened_by_expert = ? WHERE id = ?",
-                    (FieldState.OPEN.value, reopened, str(row)),
-                )
-            reader = coordinator(world)
-            return world.service.get_batch_to_distribute(reader, batch.offer.batch).answers_needed
+        # Somebody who answers late sees an animal, whose behaviour nobody has answered. Its row
+        # waits until the blank falls (D-277).
+        reading = world.service.get_batch_to_distribute(coordinator(world), batch.offer.batch)
+        states = world.rows("SELECT state FROM field_of_a_sequence WHERE id = ?", str(row))
 
-        # The withdrawn animal keeps its own row of the behaviour, which no answer holds. That row
-        # gives no work, whatever the row of the other animal says.
-        assert needed_while(reopened=False) > 0
-        assert needed_while(reopened=True) == 0
+        assert (reading.answers_needed, states) == (0, [(FieldState.UNANNOTATED.value,)])
 
 
 @_OPENINGS
@@ -372,10 +401,17 @@ def test_an_asked_field_without_a_row_keeps_the_assignment_open_after_a_freeing(
         sequence = AnsweredSequence(world, tmp_path, others=1)
         batch, service = sequence.batch, world.service
         holder, *people = [batch.take() for _ in range(5)]
-        for voter in people:
+        # Two answers leave the type open. The experts settle it by hand here, since a third
+        # answer would make the behaviour Final too, and the sequence would leave the batch.
+        for voter in people[:2]:
             sequence.save(voter, "Animal")
         batch.arrive_waiting()
         _leave_the_behaviour_without_a_row(sequence)
+        with world.by_hand() as rows:
+            rows.execute(
+                "UPDATE field_of_a_sequence SET state = ? WHERE field = ?",
+                (FieldState.FINAL.value, str(batch.kinds[0])),
+            )
 
         _free(sequence)
 

@@ -23,10 +23,14 @@ class RowState:
         state: The state of the row.
         final_blank: Whether the row is Final as blank, which only «Tipo de observación» can be
             (D-277).
+        names_track: Whether the row is about one animal, whose track it names, and not about the
+            whole sequence. A blank describes the whole sequence, so it answers a row that names
+            no track.
     """
 
     state: FieldState
     final_blank: bool
+    names_track: bool
 
 
 type StatesByField = Mapping[ObservationFieldId, Collection[RowState]]
@@ -70,37 +74,55 @@ def is_complete(asked: Collection[ObservationFieldId], states: StatesByField) ->
     """Tell whether a sequence is complete, that is, whether every field its batch asks is Final.
 
     A field answered per animal has one row for each track, and it is Final only when every one
-    is. A field with no row has no answer yet, so it is not Final (D-269). A sequence that is Final
-    as blank has no animal to describe (D-277), so a row that no answer in force holds then asks
-    nothing, as a missing row does. Such a row stays where its author replaced her animal with a
-    blank, or where a coordinator discarded the answer.
+    is. A field with no row has no answer yet, so it is not Final (D-269). A Final blank completes
+    its sequence, whatever the other rows hold (``is_final_as_blank``, D-277).
 
     Args:
         asked: The fields that the batch asks.
         states: The rows of each field on the sequence.
 
     Returns:
-        True when every asked field is Final, or when the sequence is Final as blank and each
-        answered row of the asked fields is Final; True for no field.
+        True when every asked field is Final, or when the sequence is Final as blank; True for no
+        field.
     """
-    answered = {
-        field: [row for row in rows if row.state is not FieldState.UNANNOTATED]
-        for field, rows in states.items()
-    }
-    if _is_final_as_blank(answered):
-        return all(
-            row.state is FieldState.FINAL for each in asked for row in answered.get(each, ())
-        )
-    return all(
+    return is_final_as_blank(states) or all(
         field_state([row.state for row in states.get(each, ())]) is FieldState.FINAL
         for each in asked
     )
 
 
-def _is_final_as_blank(answered: StatesByField) -> bool:
-    # Only «Tipo de observación» has a blank among its values, so a field whose every answered row
-    # is Final as blank is that field. One track of another type may show an animal to describe.
-    return any(rows and all(row.final_blank for row in rows) for rows in answered.values())
+def is_final_as_blank(states: StatesByField) -> bool:
+    """Tell whether a sequence is Final as blank, so that no row of it asks anybody (D-277).
+
+    For example, one person marks an animal, four others answer blank, and an expert confirms the
+    blank. The row of the whole sequence is then Final as blank. The rows of the animal stay Open
+    and ask nobody, because no record closes them. They ask again when an expert's different answer
+    takes the blank out of Final (D-247). A sequence on which the type of one animal is Final as
+    something else than a blank shows that animal, so it is no blank.
+
+    Args:
+        states: The rows of every field on the sequence, also of a field that its batch does not
+            ask, since the observation type decides whoever asked it.
+
+    Returns:
+        True when the row of the whole sequence is Final as blank and no animal's own type is
+        Final as another value.
+    """
+    # Only «Tipo de observación» has a blank among its values, so a field with a row that is Final
+    # as blank is that field.
+    return any(
+        any(row.final_blank and not row.names_track for row in rows)
+        and not any(_confirms_an_animal(row) for row in rows)
+        for rows in states.values()
+    )
+
+
+def _confirms_an_animal(of_the_type: RowState) -> bool:
+    return (
+        of_the_type.names_track
+        and of_the_type.state is FieldState.FINAL
+        and not of_the_type.final_blank
+    )
 
 
 def sequence_state(asked: Collection[ObservationFieldId], states: StatesByField) -> SequenceState:

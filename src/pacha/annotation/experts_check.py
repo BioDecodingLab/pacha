@@ -101,8 +101,8 @@ CHECK_TABLES: Final = (
 # (D-370). A field therefore counts from its arrival on, which a record of the field gives or,
 # after a refusal, the first answer to it that counts.
 _FIELDS_OF_SEQUENCE: Final = (
-    "SELECT f.id, f.field, f.state, f.final_blank, o.organisation FROM field_of_a_sequence f"
-    " JOIN observation_field o ON o.id = f.field"
+    "SELECT f.id, f.field, f.state, f.final_blank, f.track IS NOT NULL, o.organisation"
+    " FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
     " WHERE f.sequence = ? AND f.arrived_at IS NOT NULL"
     " AND NOT EXISTS (SELECT 1 FROM removal_record r"
     " WHERE r.removed = f.track AND r.arrived_at IS NOT NULL)"
@@ -376,12 +376,14 @@ class ExpertsChecks:
             _CheckedField(
                 FieldOfASequenceId(uuid.UUID(str(field))),
                 ObservationFieldId(uuid.UUID(str(observation_field))),
-                RowState(FieldState(str(state)), final_blank=bool(blank)),
+                RowState(
+                    FieldState(str(state)), final_blank=bool(blank), names_track=bool(on_track)
+                ),
                 OrganisationId(uuid.UUID(str(organisation))),
             )
-            for field, observation_field, state, blank, organisation in self._connection.execute(
-                _FIELDS_OF_SEQUENCE, (str(sequence),)
-            ).fetchall()
+            for field, observation_field, state, blank, on_track, organisation in (
+                self._connection.execute(_FIELDS_OF_SEQUENCE, (str(sequence),)).fetchall()
+            )
             if self._is_open(ObservationFieldId(uuid.UUID(str(observation_field))))
         ]
         states = rows_by_field((each.observation_field, each.state) for each in rows)

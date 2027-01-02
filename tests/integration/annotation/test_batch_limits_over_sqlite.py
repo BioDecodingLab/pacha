@@ -231,7 +231,7 @@ def test_a_field_whose_creation_has_not_arrived_adds_no_place(batch: FoundedBatc
 def test_a_second_animal_that_nobody_answered_adds_the_people_it_needs(
     batch: FoundedBatch, *, finish: bool
 ) -> None:
-    answered_by_three(batch, "Animal", "Animal", "Animal", finish=finish)
+    answered_by_three(batch, "Animal", "Animal", "Animal", finish=finish, holds=True)
     before = people_still_allowed(batch)
 
     _second_animal(batch)
@@ -412,7 +412,7 @@ def test_a_sequence_takes_its_people_whatever_happens_to_another_of_its_batch(
 
 
 def test_an_open_field_of_a_sequence_outside_the_batch_adds_no_place(batch: FoundedBatch) -> None:
-    answered_by_three(batch, "Animal", "Animal", "Animal")
+    answered_by_three(batch, "Animal", "Animal", "Animal", holds=True)
 
     add_animal(batch.world, SequenceId(uuid.uuid4()), (batch.kinds[0],))
 
@@ -421,7 +421,7 @@ def test_an_open_field_of_a_sequence_outside_the_batch_adds_no_place(batch: Foun
 
 
 def test_an_open_field_that_only_another_batch_asks_adds_no_place(batch: FoundedBatch) -> None:
-    answered_by_three(batch, "Animal", "Animal", "Animal")
+    answered_by_three(batch, "Animal", "Animal", "Animal", holds=True)
     other = give_field(batch.world, FieldKind.LIST_OF_VALUES)
     Scene(batch.world).annotation_batch(sequences=1, founded=(other,))
 
@@ -488,7 +488,7 @@ def _medium_becomes(*states: FileState) -> _Change:
 def test_a_second_animal_adds_places_while_every_computer_has_it_to_answer(
     batch: FoundedBatch, change: _Change, allowed: int
 ) -> None:
-    answered_by_three(batch, "Animal", "Animal", "Animal")
+    answered_by_three(batch, "Animal", "Animal", "Animal", holds=True)
 
     change(batch, _second_animal(batch))
 

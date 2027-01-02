@@ -149,7 +149,7 @@ class TakeWorld:  # pylint: disable=too-many-instance-attributes  # One scenario
                     ("a coordinator cancelled it", str(offer.batch)),
                 )
         elif "reached the cloud store before Nadia takes the batch" in text:
-            self._another_person_took_the_last_place(offer)
+            self._another_person_took_the_last_place(step)
         elif (first := _CHANGE_FIRST.fullmatch(text)) is not None:
             self._change_before_the_take_arrives(first.group("change"), step)
         else:
@@ -171,12 +171,12 @@ class TakeWorld:  # pylint: disable=too-many-instance-attributes  # One scenario
             self._unknown(step)
         self.at_arrival = FakePeople({**self.scene.world.people.readings, nadia: changed})
 
-    def _another_person_took_the_last_place(self, offer: Offer) -> None:
+    def _another_person_took_the_last_place(self, step: Step) -> None:
         world = self.scene.world
-        # The first case of the scenario ended with every field Final; the second starts with the
-        # fields open again and one place left.
-        with world.own.transaction() as connection:
-            connection.execute("UPDATE field_of_a_sequence SET state = 'Open'")
+        # Other people's answers completed the batch in the first case of the scenario. The second
+        # case needs a batch that is still open, so another one takes its code, with one place left.
+        self.batches.clear()
+        offer = self._batch(step)
         world.limits.allowed[offer.batch] = 1
         self._land_what_was_written()
         kurt = self._person("Kurt")

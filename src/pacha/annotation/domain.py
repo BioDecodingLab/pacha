@@ -6397,7 +6397,9 @@ class AnnotationBatch(Batch):
         An answer that reaches the cloud store later from an outbox does not count (UC-06 V8.2,
         UC-02 E10). When nobody answered any sequence, the freeing frees them all and cancels the
         batch, as a cancellation does, so each assignment that is Issued or Being worked closes
-        as cancelled (UC-06 V6.2, V8.2).
+        as cancelled (UC-06 V6.2, V8.2). A batch that holds only unanswered sequences is not
+        cancelled when an answered one left it before, such as one that its answers completed. The
+        arrival of the freeing then makes it Complete (UC-06 V10.1).
 
         Steps that call it: free_unanswered_sequences 3.
 
@@ -6405,7 +6407,8 @@ class AnnotationBatch(Batch):
             reason: The coordinator's reason.
             freed_at: The trusted time of the act.
             memberships: The batch's memberships, those that ended included.
-            answered: The sequences with an answer given in this batch.
+            answered: The sequences with an answer given in this batch, those that left it
+                included.
             open_assignments: The assignments of the batch that are Issued or Being worked.
 
         Returns:
@@ -6422,8 +6425,7 @@ class AnnotationBatch(Batch):
             message = f"every sequence of batch {self.id} has an answer, so none is left to free"
             raise ValueError(message)
         freeing = self.free(unanswered, reason, freed_at=freed_at, memberships=memberships)
-        cancelled = unanswered == held
-        if not cancelled:
+        if answered:
             return Freed(freeing, cancelled=False)
         self.mark_cancelled(reason)
         closings = tuple(a.close_as_cancelled(reason, freed_at) for a in open_assignments)
@@ -7464,7 +7466,7 @@ class BatchAssignment(Assignment):
         return super().is_open() and not self.batch_cancelled
 
     def holds_sequence(self, sequence: SequenceId) -> bool:
-        """Tell whether the batch still holds the sequence, which no coordinator freed.
+        """Tell whether the assignment still reaches the sequence, which no coordinator freed.
 
         Steps that call it: record_sequence_answers 4.
 
@@ -7472,7 +7474,8 @@ class BatchAssignment(Assignment):
             sequence: The sequence she answers.
 
         Returns:
-            True when a membership of the sequence in the batch was never freed (UC-02 E10).
+            True while the batch holds the sequence, or once it freed a covered one as complete;
+            False for one that a coordinator freed or that was withdrawn (UC-02 E10, V10).
         """
         return sequence in self.still_held
 

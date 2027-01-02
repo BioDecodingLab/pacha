@@ -44,7 +44,7 @@ from pacha.annotation.consensus.judgement import FieldJudgement
 from pacha.annotation.domain import BatchPeople
 from pacha.annotation.doubt_reads import DoubtRows, RowInReview
 from pacha.annotation.ports import BatchLimits
-from pacha.shared_kernel.enumerations import AnswerState, FieldState, MembershipEnd
+from pacha.shared_kernel.enumerations import AnswerState, FieldState
 from pacha.shared_kernel.files import OwnFile
 from pacha.shared_kernel.identifiers import (
     BatchId,
@@ -65,22 +65,20 @@ SEQUENCE_OPENS: Final = (
 """The condition for a sequence to leave work, where ``sequence`` is the column that names it.
 
 A sequence in repair has no work left until its media open again (D-301, UC-02 E1.2). One that was
-withdrawn has none at all, although a membership that had ended as complete would still count it
-(D-537).
+withdrawn has none at all (D-537).
 """
 
 _KIND: Final = "SELECT is_experts_check FROM review_batch WHERE id = ?"
-# Each field that an annotation batch asks of each of its sequences: once for each row that the
-# field has there, or once with no row. A sequence that the batch freed as complete has no open
-# field and adds nobody, until a discard opens one and the batch holds the sequence again (UC-43
-# Update step 4). Its rows are read here, so the count is the same before the discard arrives.
+# Each field that an annotation batch asks of each sequence that it holds: once for each row that
+# the field has there, or once with no row. A sequence that the batch freed stays free also when a
+# discard opens a field of it, so the batch needs nobody for it (D-494, UC-07 V5.2).
 _ROWS_OF_SEQUENCES: Final = (
     "SELECT m.sequence, q.observation_field,"  # noqa: S608  # nosec B608  # Joins constants only.
     " f.id, f.state"
     " FROM batch_membership m JOIN annotation_batch_asked_fields q ON q.annotation_batch = m.batch"
     " LEFT JOIN field_of_a_sequence f"
     f" ON f.sequence = m.sequence AND f.field = q.observation_field AND {FIELD_IN_FORCE}"
-    f" WHERE m.batch = ? AND (m.held = 1 OR m.freed_because = '{MembershipEnd.COMPLETE.value}')"
+    " WHERE m.batch = ? AND m.held = 1"
     f" AND {SEQUENCE_OPENS.format(sequence='m.sequence')}"
     " ORDER BY m.sequence, q.observation_field, f.id"
 )

@@ -394,6 +394,31 @@ def test_the_files_of_a_sequence_that_left_the_batch_leave_while_the_assignment_
     assert holder.stored() == {}
 
 
+def test_the_files_of_a_completed_sequence_stay_while_an_open_assignment_covers_it(
+    holder: Holder,
+) -> None:
+    holder.take()
+    holder.count_take()
+    holder.prepare()
+    rows = holder.world.card_media()
+    completed = min((SequenceId(uuid.UUID(r.sequence)) for r in rows), key=str)
+    # The batch freed the sequence as complete, and the holder may still correct her answers on
+    # it until her assignment ends (UC-02 V10, V12).
+    holder.assignments.batches[BATCH].discard(completed)
+    holder.assignments.left[BATCH] = {completed}
+    holder.assignments.completed[IVO, BATCH] = {completed}
+
+    holder.prepare()
+
+    assert holder.stored() == holder.media
+
+    holder.assignments.completed.clear()
+    holder.prepare()
+
+    leaving = {MediaId(uuid.UUID(r.id)) for r in rows if r.sequence == str(completed)}
+    assert holder.stored() == {m: c for m, c in holder.media.items() if m not in leaving}
+
+
 def test_a_lost_medium_of_an_open_batch_is_neither_downloaded_nor_counted_as_failed(
     holder: Holder,
 ) -> None:

@@ -1543,6 +1543,40 @@ class AssignmentView(ReadOnlyView):
         )
         return {SequenceId(UUID(str(row[0]))) for row in rows}
 
+    def completed_sequences_covered(self, person: PersonId, batch: BatchId) -> set[SequenceId]:
+        """List the sequences that a batch freed as complete and that a person's work covers.
+
+        Her open assignment keeps what it covers, so she may still correct such a sequence and
+        needs its media (UC-02 V10, V12). A person who took the batch after it freed the sequence
+        never covered that one. The class diagrams lack the method, as they lack ``is_open``; the
+        change by which a batch frees each complete sequence added it (D-1114).
+
+        Steps that call it: Media's preparation of an assignment's media (UC-01 main.4).
+
+        Args:
+            person: The holder.
+            batch: The batch, of either kind; a review batch frees no whole sequence.
+
+        Returns:
+            The sequences that an assignment of hers covers while it is Issued or Being worked and
+            once its take counted; none without one.
+        """
+        rows = self._owner_file.rows(
+            "SELECT m.sequence FROM assignment a JOIN batch_assignment b ON b.id = a.id"
+            " JOIN batch_membership m ON m.batch = b.batch AND m.freed_because = ?"
+            " WHERE a.holder = ? AND b.batch = ? AND a.state IN (?, ?)"
+            " AND json_extract(b.covered_sequences, '$.arrival') IS NOT NULL"
+            " AND m.sequence IN (SELECT value FROM json_each(b.covered_sequences, '$.sequences'))",
+            (
+                MembershipEnd.COMPLETE.value,
+                to_column(person),
+                to_column(batch),
+                AssignmentState.ISSUED.value,
+                AssignmentState.BEING_WORKED.value,
+            ),
+        )
+        return {SequenceId(UUID(str(sequence))) for (sequence,) in rows}
+
     def review_fields_of(self, member: PersonId) -> dict[FieldOfASequenceId, SequenceId]:
         """Give each field that a member's open review assignments hold, with its sequence.
 
@@ -3104,11 +3138,11 @@ Annotation's draw of the random check joins the same tables, so both agree on wh
 # What a sequence's state follows from, one row for each state of a field and one, without a state,
 # for each field that a batch asks. One statement reads both, so they show the same moment.
 _STATES_AND_ASKED_FIELDS: Final = (
-    "SELECT f.sequence, f.field, f.state, f.final_blank"  # noqa: S608  # nosec B608  # Joins a constant only.
-    " FROM field_of_a_sequence f"
+    "SELECT f.sequence, f.field, f.state,"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " f.final_blank, f.track IS NOT NULL FROM field_of_a_sequence f"
     f" WHERE f.sequence IN (SELECT value FROM json_each(?)) AND {FIELD_IN_FORCE}"
     " UNION ALL"
-    f" SELECT m.sequence, q.observation_field, NULL, NULL FROM {FIELDS_ASKED}"
+    f" SELECT m.sequence, q.observation_field, NULL, NULL, NULL FROM {FIELDS_ASKED}"
     " WHERE m.sequence IN (SELECT value FROM json_each(?))"
 )
 
@@ -3144,13 +3178,19 @@ class FieldOfASequenceView(ReadOnlyView):
         rows = self._owner_file.rows(_STATES_AND_ASKED_FIELDS, (listed, listed))
         states: dict[str, dict[ObservationFieldId, list[RowState]]] = {}
         asked: dict[str, set[ObservationFieldId]] = {}
-        for sequence, named, state, blank in rows:
+        for sequence, named, state, blank, on_track in rows:
             field = ObservationFieldId(UUID(str(named)))
             if state is None:
                 asked.setdefault(str(sequence), set()).add(field)
             else:
                 rows_of_field = states.setdefault(str(sequence), {}).setdefault(field, [])
-                rows_of_field.append(RowState(FieldState(str(state)), final_blank=bool(blank)))
+                rows_of_field.append(
+                    RowState(
+                        FieldState(str(state)),
+                        final_blank=bool(blank),
+                        names_track=bool(on_track),
+                    )
+                )
         counts = Counter(
             sequence_state(asked.get(sequence, set()), states.get(sequence, {}))
             for sequence in map(str, sequences)

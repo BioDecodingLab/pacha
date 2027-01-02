@@ -21,10 +21,12 @@ from pacha.shared_kernel.sequence_states import (
 SPECIES: Final = ObservationFieldId(uuid.UUID(int=1))
 SEX: Final = ObservationFieldId(uuid.UUID(int=2))
 KIND: Final = ObservationFieldId(uuid.UUID(int=3))
-FINAL: Final = RowState(FieldState.FINAL, final_blank=False)
-BLANK: Final = RowState(FieldState.FINAL, final_blank=True)
-OPEN: Final = RowState(FieldState.OPEN, final_blank=False)
-UNANNOTATED: Final = RowState(FieldState.UNANNOTATED, final_blank=False)
+FINAL: Final = RowState(FieldState.FINAL, final_blank=False, names_track=True)
+OPEN: Final = RowState(FieldState.OPEN, final_blank=False, names_track=True)
+UNANNOTATED: Final = RowState(FieldState.UNANNOTATED, final_blank=False, names_track=True)
+TRACK_TYPED_BLANK: Final = RowState(FieldState.FINAL, final_blank=True, names_track=True)
+BLANK: Final = RowState(FieldState.FINAL, final_blank=True, names_track=False)
+SEQUENCE_OPEN: Final = RowState(FieldState.OPEN, final_blank=False, names_track=False)
 
 
 def test_a_sequence_is_not_complete_while_an_asked_field_has_no_answer() -> None:
@@ -52,18 +54,22 @@ def test_a_batch_that_asks_no_field_has_only_complete_sequences() -> None:
     ("states", "complete"),
     [
         pytest.param({KIND: [BLANK]}, True, id="nobody answered the species"),
-        pytest.param({KIND: [BLANK, BLANK]}, True, id="a track typed blank too"),
-        pytest.param({KIND: [BLANK, FINAL]}, False, id="one track that is no blank"),
+        pytest.param({KIND: [BLANK, TRACK_TYPED_BLANK]}, True, id="a track typed blank too"),
         pytest.param({KIND: [BLANK, UNANNOTATED]}, True, id="a track without an answer"),
+        pytest.param({KIND: [BLANK, OPEN]}, True, id="a track whose type stays Open"),
+        pytest.param({KIND: [BLANK], SPECIES: [OPEN]}, True, id="an open species"),
         pytest.param(
-            {KIND: [BLANK], SPECIES: [FINAL, UNANNOTATED]}, True, id="a species without an answer"
+            {KIND: [BLANK, FINAL], SPECIES: [OPEN]}, False, id="one track that is Final as animal"
+        ),
+        pytest.param(
+            {KIND: [SEQUENCE_OPEN, TRACK_TYPED_BLANK], SPECIES: [OPEN]},
+            False,
+            id="the blank of the whole sequence is no longer Final",
         ),
         pytest.param({KIND: [FINAL]}, False, id="Final as another type"),
-        pytest.param({KIND: [BLANK], SPECIES: [OPEN]}, False, id="an open species"),
-        pytest.param({KIND: [BLANK], SPECIES: [FINAL]}, True, id="a Final species"),
     ],
 )
-def test_a_final_blank_spares_what_no_answer_in_force_holds(
+def test_a_final_blank_of_the_whole_sequence_completes_it(
     states: StatesByField, *, complete: bool
 ) -> None:
     assert is_complete({KIND, SPECIES}, states) is complete

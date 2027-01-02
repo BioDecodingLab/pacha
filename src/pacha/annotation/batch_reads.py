@@ -10,10 +10,11 @@ import json
 import sqlite3
 import uuid
 from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 
 from pacha.annotation.batch_acts import ActId
 from pacha.annotation.domain import BatchMembership
-from pacha.shared_kernel.enumerations import AssignmentState
+from pacha.shared_kernel.enumerations import AssignmentState, MembershipEnd
 from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -263,6 +264,31 @@ class BatchActReads:
             (str(batch),),
         ).fetchall()
         return frozenset(SequenceId(uuid.UUID(str(sequence))) for (sequence,) in rows)
+
+    def reachable_sequences(
+        self, batch: BatchId, covered: AbstractSet[SequenceId]
+    ) -> frozenset[SequenceId]:
+        """List the sequences of an annotation batch that one of its assignments still reaches.
+
+        An assignment keeps what it covers once the batch frees a sequence as complete, so its
+        person still answers and corrects that sequence (UC-02 V10, UC-19 E7). A coordinator's
+        freeing and a withdrawal take the sequence from her too (UC-02 E10).
+
+        Args:
+            batch: The batch.
+            covered: The sequences that the assignment covers. A person who took the batch after
+                it freed a sequence never covered that one.
+
+        Returns:
+            The sequences that the batch holds now, and the covered ones that it freed as
+            complete.
+        """
+        rows = self._connection.execute(
+            "SELECT sequence FROM batch_membership WHERE batch = ? AND freed_because = ?",
+            (str(batch), MembershipEnd.COMPLETE.value),
+        ).fetchall()
+        completed = {SequenceId(uuid.UUID(str(sequence))) for (sequence,) in rows}
+        return self.held_sequences(batch) | (completed & covered)
 
     def held_doubts(self, batch: BatchId) -> tuple[tuple[SequenceId, ObservationFieldId], ...]:
         """List the doubtful fields that a review batch holds now, by sequence and field.

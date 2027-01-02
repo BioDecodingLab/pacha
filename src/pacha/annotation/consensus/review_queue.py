@@ -369,7 +369,7 @@ _VERSION_AT: Final = (
 _FIELDS_OF: Final = (
     "SELECT f.id, f.field, f.state, f.final_stamp, f.final_record, f.final_blank, o.organisation,"
     " EXISTS (SELECT 1 FROM removal_record r WHERE r.removed = f.track"
-    "  AND r.arrived_at IS NOT NULL)"
+    "  AND r.arrived_at IS NOT NULL), f.track IS NOT NULL"
     " FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
     " WHERE f.sequence = ? AND f.arrived_at IS NOT NULL ORDER BY f.id"
 )
@@ -721,12 +721,12 @@ class _FieldRow:
         Returns:
             The row with each column named; a field that is not Final has no arrival.
         """
-        field, observation_field, state, stamp, record, blank, organisation, ended = row
+        field, observation_field, state, stamp, record, blank, organisation, ended, on_track = row
         final = state == FieldState.FINAL.value and stamp is not None and record is not None
         return cls(
             _field_of(field),
             ObservationFieldId(uuid.UUID(str(observation_field))),
-            RowState(FieldState(str(state)), final_blank=bool(blank)),
+            RowState(FieldState(str(state)), final_blank=bool(blank), names_track=bool(on_track)),
             _key(stamp, record) if final else None,
             OrganisationId(uuid.UUID(str(organisation))),
             bool(ended),

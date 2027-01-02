@@ -29,6 +29,7 @@ from pacha.shared_kernel.enumerations import (
     BatchFilter,
     BatchState,
     ChangeKind,
+    FieldKind,
     FieldState,
     NotCountedReason,
     NoticeKind,
@@ -37,6 +38,7 @@ from pacha.shared_kernel.enumerations import (
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
+    FieldValueId,
     ObservationFieldId,
     PartitionLockId,
     PersonId,
@@ -47,6 +49,9 @@ from pacha.shared_kernel.records import new_record_id
 from tests.acceptance.steps.scenario import Keyword, Step
 from tests.support.annotation import PartitionWorld, station_scope
 from tests.support.annotation_founding import founding_record
+from tests.support.answering import Answering, chose
+from tests.support.answers import given_value
+from tests.support.assign_queries import give_value
 from tests.support.batch_acts import batch_change
 from tests.support.clock import START
 from tests.support.late_desk import LateDesk
@@ -348,13 +353,15 @@ class ChangeSteps:  # pylint: disable=too-many-public-methods,too-many-instance-
             self._world.arrive_in_one_file(*act)
         self._landed = len(appended)
 
-    def _cut(self, label: str, count: int, *, code: str | None = None) -> BatchId:
+    def _cut(
+        self, label: str, count: int, *, code: str | None = None, counts: bool = False
+    ) -> BatchId:
         self._counter += 1
         station_code = f"S{self._counter}"
         sequences = self._s._card(label, station_code, count)  # noqa: SLF001  # The scenario's own helper.
         self._s._field(_SPECIES)  # noqa: SLF001  # The scenario's own helper.
         self._s._field(_COUNT)  # noqa: SLF001  # The scenario's own helper.
-        self._fields = frozenset({field_id(_SPECIES)})
+        self._fields = frozenset({field_id(_SPECIES), *([field_id(_COUNT)] if counts else [])})
         batch = hold(self._world, self._alma, tuple(sequences), self._fields, name=label)
         if code is not None:
             with self._world.own.transaction() as connection:
@@ -455,20 +462,36 @@ class ChangeSteps:  # pylint: disable=too-many-public-methods,too-many-instance-
         self._scene.finalise(sequence, observation_field)
 
     def _three_answered(self, found: re.Match[str]) -> None:
-        self._cut(found[5], int(found[4]), code=found[5])
-        self._fields = frozenset({field_id(_SPECIES), field_id(_COUNT)})
+        self._cut(found[5], int(found[4]), code=found[5], counts=True)
+        species, count = field_id(_SPECIES), field_id(_COUNT)
+        named = FieldValueId(uuid.uuid4())
+        give_value(self._world, species, named, "Tapir", 0)
+        with self._world.by_hand() as rows:
+            rows.execute(
+                "UPDATE observation_field SET kind = ? WHERE id = ?",
+                (FieldKind.NUMBER.value, str(count)),
+            )
+        answering = Answering(self._scene)
         for name in found.groups()[:3]:
-            self._take(name, int(found[4]), fields=self._fields)
+            self._take(name, 0, fields=self._fields)
+            for sequence in self._sequences[self._current]:
+                answering.answer(
+                    self._people[name],
+                    self._assignments[name],
+                    sequence,
+                    chose(species, named),
+                    given_value(count, "1"),
+                    land=False,
+                )
             self._world.service.end_batch(self._people[name], self._assignments[name])
             self._land()
 
     def _fields_are_final(self, found: re.Match[str]) -> None:
         del found
-        for sequence in self._sequences[self._current]:
-            for observation_field in self._fields:
-                self._scene.finalise(sequence, observation_field)
-        with self._world.own.transaction() as connection:
-            connection.execute("UPDATE batch SET state = 'Complete'")
+        # The answers of the three agree, so they made the fields Final and completed the batch.
+        states = self._rows("SELECT DISTINCT state FROM field_of_a_sequence")
+        batches = self._rows("SELECT state FROM batch WHERE id = ?", str(self._batch))
+        assert (states, batches) == ([(FieldState.FINAL.value,)], [(BatchState.COMPLETE.value,)])
 
     # -- the whens -----------------------------------------------------------------------------
 

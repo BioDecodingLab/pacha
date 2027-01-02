@@ -442,6 +442,8 @@ class FakeAssignments:
         open: The holder and the batch of each assignment that counted and has not ended.
         batches: The sequences that each batch holds.
         left: The sequences that left each batch, which Annotation keeps with ``held = 0``.
+        completed: The sequences that each batch freed as complete and that the open assignment of
+            a holder covers.
         assignment_batches: The batch of each assignment.
         review_fields: The fields that each member's review assignments hold, with sequences.
     """
@@ -449,6 +451,9 @@ class FakeAssignments:
     open: set[tuple[PersonId, BatchId]] = dataclasses.field(default_factory=set)
     batches: dict[BatchId, set[SequenceId]] = dataclasses.field(default_factory=dict)
     left: dict[BatchId, set[SequenceId]] = dataclasses.field(default_factory=dict)
+    completed: dict[tuple[PersonId, BatchId], set[SequenceId]] = dataclasses.field(
+        default_factory=dict
+    )
     assignment_batches: dict[AssignmentId, BatchId] = dataclasses.field(default_factory=dict)
     review_fields: dict[PersonId, dict[FieldOfASequenceId, SequenceId]] = dataclasses.field(
         default_factory=dict
@@ -461,6 +466,10 @@ class FakeAssignments:
     def sequences_of(self, batch: BatchId) -> set[SequenceId]:
         """Give the sequences that the test put in the batch."""
         return set(self.batches.get(batch, set()))
+
+    def completed_sequences_covered(self, person: PersonId, batch: BatchId) -> set[SequenceId]:
+        """Give the sequences that the test let the batch free as complete under her assignment."""
+        return set(self.completed.get((person, batch), set()))
 
     def sequences_ever_in(self, batch: BatchId) -> set[SequenceId]:
         """Give the sequences that the test put in the batch, those that left it included."""

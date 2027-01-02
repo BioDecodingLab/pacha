@@ -3,7 +3,7 @@
 import uuid
 from typing import Final
 
-from pacha.shared_kernel.enumerations import BatchKind, FieldKind, FieldReaders, Role
+from pacha.shared_kernel.enumerations import BatchKind, BatchState, FieldKind, FieldReaders, Role
 from pacha.shared_kernel.identifiers import (
     ObservationFieldId,
     PersonId,
@@ -73,10 +73,36 @@ def still_allowed_on(world: PartitionWorld, offer: Offer) -> int:
         offer: The batch.
 
     Returns:
-        The number that ``list_batch_needs`` gives.
+        The number that ``list_batch_needs`` gives; 0 for a Complete batch, which that list leaves
+        out.
     """
-    (need,) = world.service.list_batch_needs(coordinator(world), {offer.batch})
+    needs = world.service.list_batch_needs(coordinator(world), {offer.batch})
+    if not needs:
+        state = world.rows("SELECT state FROM batch WHERE id = ?", str(offer.batch))
+        assert state == [(BatchState.COMPLETE.value,)]
+        return 0
+    (need,) = needs
     return need.more_people_allowed
+
+
+def hold_the_sequences(world: PartitionWorld, offer: Offer) -> None:
+    """Keep the batch's sequences in it, also once the fields that its people answered are Final.
+
+    The batch asks one more field here, whose creation has not arrived. That field is not Final, so
+    no sequence is complete, and it takes nobody, so it adds no place (D-904). A scene calls this
+    after its people answered, since PACHA would ask them for the field too, and before their
+    answers arrive.
+
+    Args:
+        world: The wired module.
+        offer: The batch.
+    """
+    with world.own.transaction() as connection:
+        connection.execute(
+            "INSERT INTO annotation_batch_asked_fields (annotation_batch, observation_field)"
+            " VALUES (?, ?)",
+            (str(offer.batch), str(uuid.uuid4())),
+        )
 
 
 def people_still_allowed(batch: FoundedBatch) -> int:
@@ -105,13 +131,16 @@ def three_people(batch: FoundedBatch) -> list[Voter]:
     return voters
 
 
-def answered_by_three(batch: FoundedBatch, *kinds: str, finish: bool = True) -> list[Voter]:
+def answered_by_three(
+    batch: FoundedBatch, *kinds: str, finish: bool = True, holds: bool = False
+) -> list[Voter]:
     """Let three annotators answer the one animal of the founded batch, and land their records.
 
     Args:
         batch: The founded batch.
         *kinds: The Spanish name of the observation type that each of them gives.
         finish: Whether each of them ends the batch as well.
+        holds: Whether the batch keeps the sequence when the three make its fields Final.
 
     Returns:
         The three, in the order of their takes.
@@ -121,6 +150,8 @@ def answered_by_three(batch: FoundedBatch, *kinds: str, finish: bool = True) -> 
         batch.answer(voter, kind, "Camina")
         if finish:
             batch.world.service.end_batch(voter.person, voter.assignment)
+    if holds:
+        hold_the_sequences(batch.world, batch.offer)
     batch.arrive_waiting()
     return voters
 

@@ -27,11 +27,7 @@ from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldStates
 from pacha.annotation.consensus.judgement import FieldJudgement
 from pacha.annotation.consensus.limits import SEQUENCE_OPENS
-from pacha.shared_kernel.enumerations import (
-    FieldReaders,
-    FieldState,
-    MembershipEnd,
-)
+from pacha.shared_kernel.enumerations import FieldReaders, FieldState
 from pacha.shared_kernel.identifiers import (
     BatchId,
     FieldOfASequenceId,
@@ -42,9 +38,9 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.views import FIELD_IN_FORCE, identifier_list
 
 # Each field that loses an answer, once for each of its animals, or once with no row when no animal
-# is left. A sequence that the batch freed as complete is read too, since the batch holds it again
-# once a field of it is open (UC-43 Update step 4). A field whose creation has not arrived has no
-# rule to judge it, so it stays as the batch shows it (D-904).
+# is left. A sequence that the batch freed stays free whatever the discard opens, so the batch asks
+# nobody for it (D-494, UC-07 V5.2). A field whose creation has not arrived has no rule to judge it,
+# so it stays as the batch shows it (D-904).
 _FIELDS_LOSING_AN_ANSWER: Final = (
     "SELECT DISTINCT given.sequence, given.field,"  # noqa: S608  # nosec B608  # Joins constants only.
     " v.readers, f.id FROM observation o"
@@ -54,8 +50,7 @@ _FIELDS_LOSING_AN_ANSWER: Final = (
     f" ON f.sequence = given.sequence AND f.field = given.field AND {FIELD_IN_FORCE}"
     " WHERE o.id IN (SELECT value FROM json_each(:discarded))"
     " AND EXISTS (SELECT 1 FROM batch_membership m"
-    "  WHERE m.batch = :batch AND m.sequence = given.sequence"
-    "  AND (m.held = 1 OR m.freed_because = :complete))"
+    "  WHERE m.batch = :batch AND m.sequence = given.sequence AND m.held = 1)"
     f" AND {SEQUENCE_OPENS.format(sequence='given.sequence')}"
     " ORDER BY given.sequence, given.field, f.id"
 )
@@ -94,16 +89,12 @@ def fields_after_discard(
 
     Returns:
         The fields, in the order of their sequences. A field that loses no answer is left out, and
-        so is one that nobody answers in the batch now, because it left the batch or its sequence
-        is in repair or withdrawn.
+        so is one that nobody answers in the batch now, because it or its sequence left the batch or
+        its sequence is in repair.
     """
     rows = connection.execute(
         _FIELDS_LOSING_AN_ANSWER,
-        {
-            "batch": str(batch),
-            "discarded": identifier_list(discarded),
-            "complete": MembershipEnd.COMPLETE.value,
-        },
+        {"batch": str(batch), "discarded": identifier_list(discarded)},
     ).fetchall()
     states = FieldStates(connection, experts)
 

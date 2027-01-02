@@ -888,6 +888,19 @@ class Assignments(Protocol):
             The sequences; none for a batch that Annotation's file lacks.
         """
 
+    def completed_sequences_covered(self, person: PersonId, batch: BatchId) -> set[SequenceId]:
+        """List the sequences that a batch freed as complete and that a person's work covers.
+
+        Steps that call it: AssignmentMedia.start.
+
+        Args:
+            person: The holder.
+            batch: The batch.
+
+        Returns:
+            The sequences that her open assignment of the batch covers; none without one.
+        """
+
     def get_batch_sequences(self, assignment: AssignmentId) -> set[SequenceId]:
         """List the sequences that the batch of an assignment holds now.
 
