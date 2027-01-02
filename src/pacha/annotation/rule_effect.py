@@ -38,6 +38,7 @@ from functools import partial
 from typing import Final
 
 from pacha.annotation.arrival_roles import RolesHeld
+from pacha.annotation.batch_reads import BatchActReads
 from pacha.annotation.batch_records import STATES_OF_SEQUENCE, answered_by, asked_by
 from pacha.annotation.consensus.calibrated import LAST_RECORD, Weights
 from pacha.annotation.consensus.experts import ExpertsInForce
@@ -75,7 +76,6 @@ from pacha.shared_kernel.enumerations import (
     FieldKind,
     FieldState,
     FinalityCase,
-    MembershipEnd,
     Role,
 )
 from pacha.shared_kernel.field_reading import joined_no_other
@@ -151,20 +151,15 @@ _OPEN_BATCHES: Final = (
     " ORDER BY b.code"
 )
 
-# The batches that change once a field of some sequences does: those that hold a sequence or freed
-# it as complete, and the review batches that hold a doubtful field of it.
+# The batches that change once a field of some sequences does: those that hold a sequence, and the
+# review batches that hold a doubtful field of it. A batch that freed a sequence asks nobody for it
+# again (D-494).
 _BATCHES_WITH_SEQUENCES: Final = (
     "SELECT batch FROM batch_membership WHERE sequence IN (SELECT value FROM json_each(?1))"
-    " AND (held = 1 OR freed_because = ?2)"
+    " AND held = 1"
     " UNION SELECT h.review_batch FROM held_field h"
     " JOIN field_of_a_sequence s ON s.id = h.field_of_a_sequence"
     " WHERE h.held = 1 AND s.sequence IN (SELECT value FROM json_each(?1))"
-)
-
-# A batch holds a sequence again once a complete one that it freed is complete no more (D-904).
-_SEQUENCES_OF_BATCH: Final = (
-    "SELECT sequence, freed_because IS NULL FROM batch_membership WHERE batch = ?"
-    " AND (held = 1 AND freed_because IS NULL OR freed_because = ?) ORDER BY sequence"
 )
 
 _TAKES: Final = (
@@ -172,15 +167,13 @@ _TAKES: Final = (
     " JOIN batch_assignment j ON j.id = a.id WHERE j.batch = ? ORDER BY a.id"
 )
 
-# The open annotation batches that a sequence completes or returns to: those that hold it, and those
-# that freed it as complete, which hold it again once it is not (D-904,
-# pacha.annotation.batch_recount). A stay that a coordinator's freeing or a withdrawal ended never
-# comes back.
+# The open annotation batches that hold a sequence, which free it once it is complete
+# (pacha.annotation.batch_recount). A stay that ended never comes back (D-494).
 _BATCHES_OF_SEQUENCE: Final = (
     "SELECT b.id, b.code FROM batch_membership m JOIN batch b ON b.id = m.batch"
     " JOIN annotation_batch a ON a.id = b.id"
     " WHERE m.sequence = ? AND b.state = ? AND m.arrived = 1 AND a.arrived = 1"
-    " AND (m.held = 1 OR m.freed_because = ?) ORDER BY b.code"
+    " AND m.held = 1 ORDER BY b.code"
 )
 
 # The fields that a batch asks of a sequence and that have no arrived row there yet: a sequence
@@ -297,8 +290,7 @@ class _HeldBatch:
         batch: The batch's identifier, as the file keeps it.
         code: The batch's code.
         review: Whether it is a review batch, whose doubtful fields take experts (D-545).
-        sequences: The sequences it still holds and those that it freed as complete, which come
-            back once they are not; a review batch holds doubtful fields instead.
+        sequences: The sequences it still holds; a review batch holds doubtful fields instead.
         asked: The rows that it asks of its sequences, or its doubtful fields.
         unanswered: The fields that it asks of a sequence with no row for them yet.
         takes: Its takes that arrived.
@@ -383,8 +375,10 @@ class _AskedSequence:
             # deleted field decides nothing, since no open batch asks a field once its deletion
             # arrived (D-370, D-904).
             judged = None if judgement is None else judgement(row)
-            return (
-                stored if judged is None else RowState(judged.state, final_blank=judged.final_blank)
+            if judged is None:
+                return stored
+            return RowState(
+                judged.state, final_blank=judged.final_blank, names_track=stored.names_track
             )
 
         return is_complete(
@@ -678,10 +672,7 @@ class RuleEffects:
         """Give each held batch of the organisation that a change of some sequences may touch."""
         named = json.dumps(sorted(str(each) for each in sequences))
         found = {
-            str(batch)
-            for (batch,) in self._connection.execute(
-                _BATCHES_WITH_SEQUENCES, (named, MembershipEnd.COMPLETE.value)
-            )
+            str(batch) for (batch,) in self._connection.execute(_BATCHES_WITH_SEQUENCES, (named,))
         }
         return [batch for batch in self._held_batches(organisation) if batch.batch in found]
 
@@ -871,8 +862,7 @@ class RuleEffects:
         for sequence in sorted(moving, key=str):
             rows = self._rows_of(sequence)
             for batch, code in self._connection.execute(
-                _BATCHES_OF_SEQUENCE,
-                (str(sequence), BatchState.OPEN.value, MembershipEnd.COMPLETE.value),
+                _BATCHES_OF_SEQUENCE, (str(sequence), BatchState.OPEN.value)
             ).fetchall():
                 asked = asked_by(self._connection, BatchId(uuid.UUID(str(batch))))
                 yield _AskedSequence(sequence, BatchCode(str(code)), asked, rows)
@@ -884,9 +874,11 @@ class RuleEffects:
             (
                 FieldOfASequenceId(uuid.UUID(str(row))),
                 ObservationFieldId(uuid.UUID(str(field))),
-                RowState(FieldState(str(stored)), final_blank=bool(blank)),
+                RowState(
+                    FieldState(str(stored)), final_blank=bool(blank), names_track=bool(on_track)
+                ),
             )
-            for row, field, stored, blank in self._connection.execute(
+            for row, field, stored, blank, on_track in self._connection.execute(
                 STATES_OF_SEQUENCE, (str(sequence),)
             )
         )
@@ -918,14 +910,11 @@ class RuleEffects:
     def _annotation_batch(
         self, batch: str, code: BatchCode, takes: tuple[_Take, ...]
     ) -> _HeldBatch:
-        stays = {
-            SequenceId(uuid.UUID(str(sequence))): bool(is_held)
-            for sequence, is_held in self._connection.execute(
-                _SEQUENCES_OF_BATCH, (batch, MembershipEnd.COMPLETE.value)
-            )
-        }
-        still_held = [sequence for sequence, is_held in stays.items() if is_held]
-        fields = asked_by(self._connection, BatchId(uuid.UUID(batch)))
+        identifier = BatchId(uuid.UUID(batch))
+        still_held = tuple(
+            sorted(BatchActReads(self._connection).held_sequences(identifier), key=str)
+        )
+        fields = asked_by(self._connection, identifier)
         # The rows are those of the batch's own rule, which leaves out a removed animal.
         asked = tuple(
             self._asked(str(row), review=False)
@@ -942,7 +931,7 @@ class RuleEffects:
             batch,
             code,
             review=False,
-            sequences=tuple(stays),
+            sequences=still_held,
             asked=asked,
             unanswered=unanswered,
             takes=takes,

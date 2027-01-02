@@ -47,6 +47,7 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import PartitionWorld
 from tests.support.answers import START
+from tests.support.batch_places import hold_the_sequences
 from tests.support.bus import stamp_at
 from tests.support.consensus import FakeExperts, VoteScene
 from tests.support.late_desk import LateDesk
@@ -125,13 +126,14 @@ class _Late:
 
 
 @contextmanager
-def _late(
+def _late(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A late act has these parts.
     folder: Path,
     *,
     agreeing: int,
     says: tuple[int, str] = (0, "2"),
     sensitive: bool = False,
     experts: FakeExperts | None = None,
+    holds: bool = False,
 ) -> Iterator[_Late]:
     """Let some annotators agree on both fields, and land one more person's answers too late.
 
@@ -141,6 +143,7 @@ def _late(
         says: The place of the value that the late annotator chose, and her count.
         sensitive: Whether the list field is the species field, whose first value is sensitive.
         experts: The experts on hand; none by default.
+        holds: Whether the batch keeps its sequence once the fields are Final.
     """
     with PartitionWorld.open(folder, experts=experts) as world:
         votes = VoteScene.found(world)
@@ -157,6 +160,8 @@ def _late(
         votes.arrive_written()
         for place in range(agreeing):
             votes.answer(votes.first if place == 0 else votes.annotator())
+            if holds and place == agreeing - 1:
+                hold_the_sequences(world, votes.answers.offer)
             votes.arrive_written()
         votes.arrive(list(held))
         coordinator = PersonId(uuid.uuid4())
@@ -175,20 +180,15 @@ def test_a_late_answer_that_contradicts_final_fields_shows_what_it_reopens(tmp_p
         late.count()
 
         after = late.states()
-        code = late.code()
     fields = {str(each.field) for each in effect.leaving_final}
     assert set(before.values()) == {FieldState.FINAL.value}
     assert fields == {name for name, state in after.items() if state != before[name]} != set()
     assert effect.becoming_final == ()
     assert {each.asked for each in effect.leaving_final} == {DEFAULT_RULE.ordinary_target}
     assert all(each.sureness < each.asked for each in effect.leaving_final)
-    assert [(each.batch, each.people_difference) for each in effect.batches_needing_more] == [
-        (code, 1)
-    ]
-    assert effect.batches_holding_more == ()
-    assert [(each.becomes_done, each.batch) for each in effect.sequences_done_changing] == [
-        (False, code)
-    ]
+    # The batch freed the sequence once its fields were Final, and it takes nobody for it again.
+    assert effect.batches_needing_more == effect.batches_holding_more == ()
+    assert effect.sequences_done_changing == ()
 
 
 @pytest.mark.parametrize("species", [False, True], ids=["both fields", "the species alone"])
@@ -254,7 +254,7 @@ def test_counting_discarded_answers_leaves_nothing_to_an_author_who_took_the_bat
 
 
 def test_a_discarded_answer_fills_its_place_in_the_batch_once_more(tmp_path: Path) -> None:
-    with _late(tmp_path, agreeing=3, says=(1, "9")) as late:
+    with _late(tmp_path, agreeing=3, says=(1, "9"), holds=True) as late:
         late.discard()
 
         effect = late.preview()

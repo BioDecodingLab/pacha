@@ -20,7 +20,6 @@ from pacha.annotation.rule_records import RULE_SETTING_TABLES
 from pacha.shared_kernel.dtos import AcceptedRank, RuleParameters, SequenceDoneChange
 from pacha.shared_kernel.enumerations import (
     FieldState,
-    MembershipEnd,
     ReviewReason,
     Role,
     TaxonRank,
@@ -587,14 +586,6 @@ def _split_vote(
     return list(held.offer.sequences)
 
 
-def _free(world: PartitionWorld, sequence: SequenceId, end: MembershipEnd) -> None:
-    with world.own.transaction() as connection:
-        connection.execute(
-            "UPDATE batch_membership SET held = 0, freed_because = ? WHERE sequence = ?",
-            (end.value, str(sequence)),
-        )
-
-
 def test_the_preview_lists_the_sequences_that_the_signed_groups_complete_and_reopen(
     organisation: AnsweredFields,
 ) -> None:
@@ -609,9 +600,6 @@ def test_the_preview_lists_the_sequences_that_the_signed_groups_complete_and_reo
     world.service.update_consensus_rule(rule.coordinator, RuleVersionNumber(1), small_cats)
     world.arrive(rule.written())
     completed = [organisation.state(each) for each in sequences]
-    # One sequence left the batch as complete, and a coordinator moved the other one out.
-    _free(world, sequences[0], MembershipEnd.COMPLETE)
-    _free(world, sequences[1], MembershipEnd.MOVED_OUT_BY_A_COORDINATOR)
     split = bare_parameters(
         accepted_ranks=(_small_cats(tigrinus, group=_formed(world, "Small cats")),)
     )
@@ -628,9 +616,8 @@ def test_the_preview_lists_the_sequences_that_the_signed_groups_complete_and_reo
         for each in sorted(sequences, key=str)
     )
     assert completed == [FieldState.FINAL, FieldState.FINAL]
-    assert reopening.sequences_done_changing == (
-        SequenceDoneChange(sequence=sequences[0], becomes_done=False, batch=code),
-    )
+    # Both sequences left the batch as complete, and it takes neither back.
+    assert reopening.sequences_done_changing == ()
     assert {each.sequence for each in reopening.leaving_final} == set(sequences)
     assert [organisation.state(each) for each in sequences] == [FieldState.OPEN, FieldState.OPEN]
 
@@ -655,14 +642,13 @@ def test_the_preview_lists_a_sequence_that_the_accepted_rank_alone_completes(
     )
 
 
-def test_the_preview_spares_the_fields_without_a_row_of_a_sequence_that_is_final_as_blank(
+def test_the_preview_leaves_out_a_sequence_that_the_version_makes_final_as_blank(
     organisation: AnsweredFields,
 ) -> None:
     rule, world = organisation.rule, organisation.world
+    holders = organisation.annotators(4)
+    held = organisation.held_batch(1, holders, (FieldRole.SPECIES, FieldRole.OBSERVATION_TYPE))
     cats = _two_cats(organisation)
-    holders = organisation.annotators(5)
-    asked = (FieldRole.SPECIES, FieldRole.OBSERVATION_TYPE, FieldRole.BEHAVIOUR)
-    held = organisation.held_batch(1, holders, asked)
     (sequence,) = _split_vote(organisation, held, holders, *cats)
     ((blank,),) = world.rows("SELECT id FROM field_value WHERE camtrap_term = 'blank'")
     organisation.answered(
@@ -672,23 +658,17 @@ def test_the_preview_spares_the_fields_without_a_row_of_a_sequence_that_is_final
         role=FieldRole.OBSERVATION_TYPE,
         batch=held,
     )
-    small_cats = bare_parameters(accepted_ranks=(_small_cats(*cats),))
+    heavier_blanks = bare_parameters(accepted_ranks=(_small_cats(*cats),), blank_answer_weight=1.0)
 
-    completing = world.service.get_rule_preview(rule.coordinator, small_cats).effect
-    world.service.update_consensus_rule(rule.coordinator, RuleVersionNumber(1), small_cats)
-    world.arrive(rule.written())
-    split = bare_parameters(
-        accepted_ranks=(_small_cats(cats[0], group=_formed(world, "Small cats")),)
-    )
-    reopening = world.service.get_rule_preview(rule.coordinator, split).effect
+    effect = world.service.get_rule_preview(rule.coordinator, heavier_blanks).effect
 
-    # Nobody answered the behaviour, and the Final blank spares it. The groups therefore decide
-    # alone, through the species, whether the sequence is complete.
-    done = [
-        [each.becomes_done for each in effect.sequences_done_changing]
-        for effect in (completing, reopening)
-    ]
-    assert done == [[True], [False]]
+    # The group makes the species Final, and the heavier blanks the type. The blank completes the
+    # sequence with any group, so the group decides nothing that the preview could list.
+    assert {each.field for each in effect.becoming_final} == {
+        rule.field(FieldRole.SPECIES),
+        rule.field(FieldRole.OBSERVATION_TYPE),
+    }
+    assert effect.sequences_done_changing == ()
 
 
 def _unanswered_animal(world: PartitionWorld, field: ObservationFieldId) -> TrackId:

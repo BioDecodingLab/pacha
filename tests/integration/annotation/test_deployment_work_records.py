@@ -60,7 +60,9 @@ def test_the_work_on_two_sequences_follows_their_answers_until_a_cancellation_di
         [(code,)] = world.rows("SELECT code FROM batch")
 
     # Each annotator answers two fields of the first sequence, and nobody answers the second one.
-    held = [OpenBatchHold(batch=BatchCode(str(code)), sequence_count=2)]
+    held, without_the_complete_one = (
+        [OpenBatchHold(batch=BatchCode(str(code)), sequence_count=count)] for count in (2, 1)
+    )
     untouched = SequenceStateCount(state=SequenceState.UNANNOTATED, count=1)
     assert before == ([SequenceStateCount(state=SequenceState.UNANNOTATED, count=2)], 0, held)
     assert after_one == (
@@ -71,7 +73,7 @@ def test_the_work_on_two_sequences_follows_their_answers_until_a_cancellation_di
     assert after_three == (
         [untouched, SequenceStateCount(state=SequenceState.COMPLETE, count=1)],
         6,
-        held,
+        without_the_complete_one,
     )
     assert after_the_cancellation == (
         [SequenceStateCount(state=SequenceState.UNANNOTATED, count=2)],

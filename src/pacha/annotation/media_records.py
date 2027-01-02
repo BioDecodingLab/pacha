@@ -35,6 +35,7 @@ from typing import Final, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
 
 from pacha.annotation.arrived_state import HELD_BY_ARRIVED_RECORDS
+from pacha.annotation.batch_records import complete_batch_without_sequences
 from pacha.shared_kernel.enumerations import FileState, MembershipEnd
 from pacha.shared_kernel.file_standing import (
     REPAIRS,
@@ -44,7 +45,7 @@ from pacha.shared_kernel.file_standing import (
     change_in,
 )
 from pacha.shared_kernel.files import OwnFile, to_column
-from pacha.shared_kernel.identifiers import CardId, MediaId, SequenceId
+from pacha.shared_kernel.identifiers import BatchId, CardId, MediaId, SequenceId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey, Fingerprint
 
@@ -70,6 +71,7 @@ _CLOSE_MEMBERSHIPS: Final = (
     " period = json_set(period, '$.end', max(json_extract(period, '$.start'), :at))"
     " WHERE sequence = :sequence AND held = 1"
 )
+_BATCHES_OF: Final = "SELECT DISTINCT batch FROM batch_membership WHERE sequence = ? ORDER BY batch"
 # A field that its holder escalated ends here too while that record waits, since the review batch
 # still holds the field on every other computer (D-370).
 _CLOSE_HELD_FIELDS: Final = (
@@ -387,7 +389,7 @@ class SequenceWithdrawalHandler:
             arrival: The record's arrival key, or None while it waits.
         """
         body = _read(_SequenceBody, record, arrival)
-        if body is None or body.withdrawn == 0:
+        if body is None or arrival is None or body.withdrawn == 0:
             return
         self._connection.execute(
             "INSERT OR IGNORE INTO sequence_withdrawal (sequence, withdrawn_at, record)"
@@ -395,3 +397,9 @@ class SequenceWithdrawalHandler:
             (str(body.id), to_column(record.time), str(record.identifier)),
         )
         withdraw_from_batches(self._connection, body.id)
+        for (batch,) in self._connection.execute(_BATCHES_OF, (str(body.id),)).fetchall():
+            # The sequence may have been the last one that a batch held, after the others were
+            # completed in it (UC-02 V19.1, UC-06 V10.1).
+            complete_batch_without_sequences(
+                self._connection, BatchId(uuid.UUID(str(batch))), arrival
+            )

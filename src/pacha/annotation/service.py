@@ -686,8 +686,10 @@ from pacha.shared_kernel.records import Record, new_record_id, with_random_value
 from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.sequence_states import (
     RowState,
+    StatesByField,
     field_state,
     is_complete,
+    is_final_as_blank,
     rows_by_field,
 )
 from pacha.shared_kernel.services import TrustedClock
@@ -10044,14 +10046,23 @@ class Annotation:
         roles = self._need(self._people, "the people view").get_person(annotator).roles_in_force
         connection = self._own.connection
         # The fields she owes are those that the sequence's batches ask of her roles, the same
-        # rule that refuses the save with FieldWithoutAnswer (UC-02 E8).
+        # rule that refuses the save with FieldWithoutAnswer (UC-02 E8). Her own batch asks them
+        # also once it freed the sequence as complete, since she may still correct it (UC-02 V10).
+        hers = self._assignment_of_hers_on(annotator, sequence)
         asked = connection.execute(
             "SELECT DISTINCT f.observation_field, COALESCE(o.readers, ?), o.camtrap_column"
             " FROM batch_membership m"
             " JOIN annotation_batch_asked_fields f ON f.annotation_batch = m.batch"
             " LEFT JOIN observation_field o ON o.id = f.observation_field"
-            " WHERE m.sequence = ? AND m.held = 1 AND m.freed_because IS NULL",
-            (FieldReaders.EVERY_MEMBER.value, str(sequence)),
+            " WHERE m.sequence = ? AND (m.held = 1 AND m.freed_because IS NULL OR"
+            "  m.freed_because = ?"
+            "  AND m.batch = (SELECT b.batch FROM batch_assignment b WHERE b.id = ?))",
+            (
+                FieldReaders.EVERY_MEMBER.value,
+                str(sequence),
+                MembershipEnd.COMPLETE.value,
+                None if hers is None else str(hers),
+            ),
         ).fetchall()
         owed = {
             ObservationFieldId(UUID(str(row[0])))
@@ -13710,7 +13721,10 @@ class Annotation:
     def _standings(
         self, a_assignment: BatchAssignment, annotator: PersonId
     ) -> list[SequenceStanding]:
-        """Read what each sequence that the batch holds now means to the annotator (UC-02 main.1).
+        """Read what each sequence within the assignment's reach means to the annotator.
+
+        The sequences are those that the batch holds now and those that it freed as complete, which
+        she may still correct (UC-02 main.1, V10).
 
         An answer counts as hers while it is Current and no coordinator discarded it (D-521).
         """
@@ -14295,8 +14309,8 @@ class Annotation:
         """Read a batch assignment with what its holder's acts read of its batch.
 
         The assignment comes back with its state, the moments it was opened and completed, the
-        sequences that its batch still holds, the fields the batch asks with their readers, and
-        whether a coordinator cancelled the batch.
+        sequences that it still reaches in its batch, the fields the batch asks with their readers,
+        and whether a coordinator cancelled the batch.
 
         Steps that call it: record_sequence_answers 2, set_aside_sequence 2, end_batch 2,
         hand_back_assignment 2, reassign_assignment 2 and cancel_assignment 2 through
@@ -14338,7 +14352,7 @@ class Annotation:
         found.opened_at = None if row[5] is None else dt.datetime.fromisoformat(str(row[5]))
         found.completed_at = None if row[6] is None else dt.datetime.fromisoformat(str(row[6]))
         found.state = AssignmentState(str(row[7]))
-        found.still_held = BatchActReads(connection).held_sequences(batch)
+        found.still_held = BatchActReads(connection).reachable_sequences(batch, covered)
         found.asked_fields = self._asked_readers(batch)
         state = connection.execute("SELECT state FROM batch WHERE id = ?", (str(batch),)).fetchone()
         found.batch_cancelled = state is not None and state[0] == BatchState.CANCELLED.value
@@ -15798,10 +15812,14 @@ class Annotation:
         # A batch that counts nothing (each sequence moved out) still shows the days it covered.
         shown = counted or everyone
         tables = {field: self._field_rows(field) for field in sorted(asked, key=str)}
+        states = self._states_of(counted)
+        # A Final blank answers every field that the batch asks of its sequence, so the progress of
+        # each field agrees with the share of sequences complete beside it (UC-06 main.4, D-277).
+        blanks = {s for s in counted if is_final_as_blank(states[s])}
         progress = tuple(
             FieldProgressFigure(
                 field=field,
-                final=sum(1 for s in counted if _is_final(tables[field].get(s))),
+                final=sum(1 for s in counted if s in blanks or _is_final(tables[field].get(s))),
                 asked=len(counted),
             )
             for field in sorted(asked, key=str)
@@ -15814,36 +15832,40 @@ class Annotation:
             tuple(held),
             tuple(shown),
             (),
-            self._count_complete(asked, counted) / len(counted) if counted else 0.0,
+            sum(1 for s in counted if is_complete(asked, states[s])) / len(counted)
+            if counted
+            else 0.0,
             sum(each.still_needed for each in needs),
         )
         return asked, members, progress
 
-    def _count_complete(
-        self, asked: frozenset[ObservationFieldId], counted: Collection[SequenceId]
-    ) -> int:
-        """Count the sequences of an annotation batch that ask nobody more (UC-06 main.4).
+    def _states_of(self, sequences: Collection[SequenceId]) -> dict[SequenceId, StatesByField]:
+        """Read the rows that tell which sequences of a batch ask nobody more (UC-06 main.4).
 
         The rows of a track that joined another stay out, as they do of the progress of each field.
-        The count reads the fields that the batch does not ask too, since the observation type
-        decides whether a sequence is Final as blank (D-277).
+        The fields that the batch does not ask are read too, since the observation type decides
+        whether a sequence is Final as blank (D-277).
         """
         rows = self._own.connection.execute(
             "SELECT f.sequence, f.field,"  # noqa: S608  # nosec B608  # Fixed text, no value.
-            " f.state, f.final_blank FROM field_of_a_sequence f"
+            " f.state, f.final_blank, f.track IS NOT NULL FROM field_of_a_sequence f"
             " WHERE f.sequence IN (SELECT value FROM json_each(?))"
             f" AND {joined_no_other('f')}",
-            (identifier_list(counted),),
+            (identifier_list(sequences),),
         )
-        states: defaultdict[str, list[tuple[ObservationFieldId, RowState]]] = defaultdict(list)
-        for sequence, field, state, blank in rows:
-            states[str(sequence)].append(
+        found: defaultdict[str, list[tuple[ObservationFieldId, RowState]]] = defaultdict(list)
+        for sequence, field, state, blank, on_track in rows:
+            found[str(sequence)].append(
                 (
                     ObservationFieldId(UUID(str(field))),
-                    RowState(FieldState(str(state)), final_blank=bool(blank)),
+                    RowState(
+                        FieldState(str(state)),
+                        final_blank=bool(blank),
+                        names_track=bool(on_track),
+                    ),
                 )
             )
-        return sum(1 for each in counted if is_complete(asked, rows_by_field(states[str(each)])))
+        return {each: rows_by_field(found[str(each)]) for each in sequences}
 
     def _review_figures(
         self, batches: Sequence[BatchId], held: Collection[SequenceId] | None = None

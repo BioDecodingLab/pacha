@@ -127,7 +127,8 @@ def test_counting_discarded_answers_again_joins_their_track_to_the_animal(
     assert FieldState.FINAL.value not in parted[1]
     # The preview names the two fields of the one animal that the decision then leaves.
     assert (_fields(effect.becoming_final), effect.leaving_final) == (asked, ())
-    assert [each.becomes_done for each in effect.sequences_done_changing] == [True]
+    # The three completed the sequence, so its batch let it go and waits for no answer on it.
+    assert effect.sequences_done_changing == ()
     assert len(digests) == 1
 
 

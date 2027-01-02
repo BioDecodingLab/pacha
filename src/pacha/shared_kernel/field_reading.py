@@ -98,8 +98,9 @@ def asks_annotators(sequence: str, field: str, *, counts_reopened: bool) -> str:
       field answered per animal, is not Final (D-269).
     - A row that an expert's answer took out of Final waits for the other experts, so a batch has no
       work there (D-943). Only ``counts_reopened`` makes it count.
-    - On a sequence that is Final as blank, only a row that holds an answer gives work, since the
-      sequence shows no animal to describe (D-277).
+    - A sequence that is Final as blank asks nobody, since it shows no animal to describe. The rows
+      of an animal that somebody marked keep their state, and they give work again when the blank is
+      no longer Final (D-277, D-247).
     - A species that went to the experts as «Especie sensible» needs no more annotators (D-944).
 
     Args:
@@ -114,14 +115,13 @@ def asks_annotators(sequence: str, field: str, *, counts_reopened: bool) -> str:
     """
     left_out = "" if counts_reopened else " AND s.reopened_by_expert IS NOT 1"
     its_rows = f"s.sequence = {sequence} AND s.field = {field} AND {track_goes_on('s')}"
-    blank = _is_final_as_blank(sequence)
     return (
         "NOT EXISTS (SELECT 1 FROM sequence_repair r"  # noqa: S608  # nosec B608  # The names of two columns.
         f"  WHERE r.sequence = {sequence} AND r.in_repair = 1)"
-        f" AND (NOT EXISTS (SELECT 1 FROM field_of_a_sequence s WHERE {its_rows}) AND NOT {blank}"
+        f" AND NOT {_is_final_as_blank(sequence)}"
+        f" AND (NOT EXISTS (SELECT 1 FROM field_of_a_sequence s WHERE {its_rows})"
         f"  OR EXISTS (SELECT 1 FROM field_of_a_sequence s WHERE {its_rows}"
-        f"   AND s.state <> '{FieldState.FINAL.value}'{left_out}"
-        f"   AND (s.state = '{FieldState.OPEN.value}' OR NOT {blank})))"
+        f"   AND s.state <> '{FieldState.FINAL.value}'{left_out}))"
         " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
         "  JOIN review_queue_entry q ON q.field_of_a_sequence = s.id"
         f"  WHERE {its_rows}"
@@ -130,16 +130,17 @@ def asks_annotators(sequence: str, field: str, *, counts_reopened: bool) -> str:
 
 
 def _is_final_as_blank(sequence: str) -> str:
-    # The statement's form of the rule that ``is_complete`` of ``sequence_states`` applies, so the
-    # two change together. Every row of the observation type that holds an answer is Final as
-    # blank, on the tracks that no removal ended.
+    # The statement's form of ``is_final_as_blank`` of ``sequence_states``, so the two change
+    # together: the observation type is Final as blank on the row of the whole sequence, and on no
+    # track that goes on is it Final as another value.
     return (
         "EXISTS"  # noqa: S608  # nosec B608  # The names of rows and of a column.
         " (SELECT 1 FROM field_of_a_sequence b"
-        f"  WHERE b.sequence = {sequence} AND b.final_blank = 1 AND {track_goes_on('b')}"
+        f"  WHERE b.sequence = {sequence} AND b.final_blank = 1 AND b.track IS NULL"
         "  AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence o"
         "   WHERE o.sequence = b.sequence AND o.field = b.field AND o.final_blank = 0"
-        f"   AND o.state <> '{FieldState.UNANNOTATED.value}' AND {track_goes_on('o')}))"
+        f"   AND o.state = '{FieldState.FINAL.value}' AND o.track IS NOT NULL"
+        f"   AND {track_goes_on('o')}))"
     )
 
 

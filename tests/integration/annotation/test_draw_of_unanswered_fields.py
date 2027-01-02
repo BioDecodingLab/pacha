@@ -19,7 +19,7 @@ from pacha.shared_kernel.enumerations import (
     ReviewReason,
     Role,
 )
-from pacha.shared_kernel.files import ColumnValue, to_column
+from pacha.shared_kernel.files import ColumnValue
 from pacha.shared_kernel.identifiers import ObservationFieldId, SequenceId
 from tests.support.annotation import PartitionWorld
 from tests.support.clock import START
@@ -164,32 +164,3 @@ def test_an_open_row_keeps_its_sequence_out_of_the_draw_once_no_batch_asks_its_f
     draw_again(scene)
 
     assert _fields_drawn(scene, ReviewReason.RANDOM_CHECK) == set()
-
-
-@pytest.mark.parametrize(
-    ("another", "drawn"), [(None, True), ("blank", True), ("animal", False)], ids=str
-)
-def test_a_sequence_that_is_all_blank_is_drawn_without_its_unanswered_fields(
-    scene: VoteScene, another: str | None, *, drawn: bool
-) -> None:
-    # A blank weighs half as much as an animal, so five annotators make the type Final (D-277).
-    _all_answer(scene, people=5)
-    scene.term_blank_and_animal()
-    _draw_every_sequence(scene)
-    _ask_another_field(scene)
-    if another is not None:
-        track = open_animal(scene)
-        _change(
-            scene,
-            "UPDATE field_of_a_sequence SET state = 'Final', final_stamp = ?, final_record = ?,"
-            " final_blank = ? WHERE track = ?",
-            to_column(START),
-            str(uuid.uuid4()),
-            int(another == "blank"),
-            str(track),
-        )
-
-    scene.arrive_written()
-
-    swept = _fields_drawn(scene, ReviewReason.BLANK_DRAWN_FOR_THE_AUDIT)
-    assert (str(scene.answers.listed) in swept) is drawn

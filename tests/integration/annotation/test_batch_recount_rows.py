@@ -38,7 +38,7 @@ from pacha.shared_kernel.enumerations import (
     ReviewReason,
     Role,
 )
-from pacha.shared_kernel.files import database_digest
+from pacha.shared_kernel.files import database_digest, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
@@ -53,6 +53,7 @@ from pacha.shared_kernel.values import ArrivalKey
 from tests.support.annotation import SEEDED_ARRIVAL
 from tests.support.annotation_founding import founding_record
 from tests.support.annotation_records import field_record, replayed_digest
+from tests.support.bus import stamp_at
 from tests.support.clock import FakeClock
 from tests.support.consensus import open_track
 from tests.support.field_delete_contract import AnnotatedBatch, value_ids
@@ -367,39 +368,26 @@ def test_an_old_dependency_stays_while_another_asked_field_depends_on_it(
     }
 
 
-def test_a_sequence_whose_new_dependency_is_not_final_returns_to_the_batch(
-    scene: FieldScene,
-) -> None:
-    # Both sequences are complete once the height leaves. The tail then depends on the slope,
-    # which is Final on one sequence only, so the other is not complete and stays in the batch.
+def test_a_freed_sequence_whose_new_dependency_is_not_final_stays_free(scene: FieldScene) -> None:
+    # Two of three sequences are complete once the height leaves. The tail then depends on the
+    # slope, which is Final on one of them only. The other one waits for a new partition (D-494).
     fields = _fields(scene)
     asked = (fields.tail, fields.species, fields.height)
-    offer, _cut_records = _cut(scene, asked, sequences=2)
-    first, second = offer.sequences
-    for sequence in offer.sequences:
+    offer, _cut_records = _cut(scene, asked, sequences=3)
+    first, second, third = offer.sequences
+    for sequence in (first, second):
         _state(scene, sequence, fields.species)
         _state(scene, sequence, fields.tail)
     _state(scene, first, fields.slope)
     scene.world.arrive(*_save(scene, fields.height, change(retired=True)))
-    freed_by_the_end_of_the_height = _free(scene, offer.batch)
+    freed_by_the_end_of_the_height = _stays(scene, offer.batch)
 
     scene.world.arrive(*_save(scene, fields.tail, change(depends_on=frozenset({fields.slope}))))
 
-    assert freed_by_the_end_of_the_height == {str(first), str(second)}
-    assert (_free(scene, offer.batch), _held(scene, offer.batch)) == ({str(first)}, {str(second)})
+    assert _free(scene, offer.batch) == {str(first), str(second)}
+    assert _held(scene, offer.batch) == {str(third)}
+    assert _stays(scene, offer.batch) == freed_by_the_end_of_the_height
     assert _asked(scene, offer.batch) == {str(fields.tail), str(fields.slope)}
-    assert (
-        json.loads(
-            str(
-                scene.world.rows(
-                    "SELECT period FROM batch_membership WHERE batch = ? AND sequence = ?",
-                    str(offer.batch),
-                    str(second),
-                )[0][0]
-            )
-        )["end"]
-        is None
-    )
 
 
 @pytest.mark.parametrize("entry", ["the batch", "its sequences", "its fields"])
@@ -512,7 +500,7 @@ def test_a_removal_that_waits_frees_nothing_until_it_arrives(scene: FieldScene) 
     assert _ended_at(scene, offer.batch, offer.sequences[0]) == stamp
 
 
-def test_a_field_that_waits_holds_no_sequence_in_the_batch_until_it_arrives(
+def test_a_field_that_arrives_after_its_sequence_was_freed_brings_it_back_to_no_batch(
     scene: FieldScene,
 ) -> None:
     # An annotator's first answer to another animal created its height, and the record waits on
@@ -528,17 +516,17 @@ def test_a_field_that_waits_holds_no_sequence_in_the_batch_until_it_arrives(
     while_it_waits = _free(scene, offer.batch)
     scene.world.arrive(created)
 
-    assert (while_it_waits, _free(scene, offer.batch)) == ({str(sequence)}, set())
+    assert while_it_waits == _free(scene, offer.batch) == {str(sequence)}
 
 
-def test_a_freed_sequence_returns_when_the_judge_leaves_one_of_its_fields_open(
+def test_a_freed_sequence_stays_free_when_the_judge_leaves_one_of_its_fields_open(
     scene: FieldScene,
 ) -> None:
     fields = _fields(scene)
     offer, _cut_records = _cut(scene, (fields.tail, fields.species), sequences=2)
     _state(scene, offer.sequences[0], fields.species)
     scene.world.arrive(*_save(scene, fields.tail, change(retired=True)))
-    freed = _free(scene, offer.batch)
+    freed = _stays(scene, offer.batch)
 
     with scene.world.own.transaction() as connection:
         connection.execute(
@@ -551,8 +539,8 @@ def test_a_freed_sequence_returns_when_the_judge_leaves_one_of_its_fields_open(
             (FieldOfASequenceId(uuid.UUID(str(row[0]))) for row in rows), _LATER
         )
 
-    assert (freed, _free(scene, offer.batch)) == ({str(offer.sequences[0])}, set())
-    assert _held(scene, offer.batch) == {str(each) for each in offer.sequences}
+    assert _free(scene, offer.batch) == {str(offer.sequences[0])}
+    assert _stays(scene, offer.batch) == freed
 
 
 def test_a_stay_that_a_coordinator_or_a_withdrawal_ended_stays_ended_when_a_field_leaves(
@@ -967,7 +955,7 @@ def _agree(
     return [*arrived, *answers]
 
 
-def test_a_batch_that_asks_what_its_record_named_keeps_the_sequence_that_answers_completed(
+def test_a_batch_that_asks_what_its_record_named_frees_the_sequence_that_answers_completed(
     scene: FieldScene,
 ) -> None:
     fields = _fields(scene)
@@ -979,10 +967,8 @@ def test_a_batch_that_asks_what_its_record_named_keeps_the_sequence_that_answers
         "SELECT state FROM field_of_a_sequence WHERE field = ?", str(fields.listed)
     )
     assert states == [("Final",)]
-    assert (_free(scene, offer.batch), _held(scene, offer.batch)) == (
-        set(),
-        {str(each) for each in offer.sequences},
-    )
+    first, second = (str(each) for each in offer.sequences)
+    assert (_free(scene, offer.batch), _held(scene, offer.batch)) == ({first}, {second})
 
 
 def test_a_replay_of_the_arrived_records_frees_the_same_sequences(
@@ -1100,42 +1086,25 @@ def test_a_file_that_comes_late_gives_the_same_rows_as_the_live_file(
         ):
             scene.world.arrive(*act)
             records += act
+        records += _agree(scene, offer, offer.sequences[1], fields.listed)
+        completed_at = to_column(stamp_at(scene.world.minutes))
         landing = data.draw(st.permutations(range(len(records))))
 
         replayed = replayed_digest(folder / "replay", records, live=scene.world, landing=landing)
 
-        assert _free(scene, offer.batch) == {str(offer.sequences[0])}
+        # The last answer completes the second sequence, and with it the batch.
+        assert _free(scene, offer.batch) == {str(each) for each in offer.sequences}
+        assert scene.world.rows(
+            "SELECT state, completed_at FROM batch WHERE id = ?", str(offer.batch)
+        ) == [(BatchState.COMPLETE.value, completed_at)]
         assert _asked(scene, other.batch) == {str(fields.tail), str(fields.slope)}
         assert replayed == database_digest(scene.world.own.connection)
-
-
-def test_a_batch_that_is_no_longer_open_frees_nothing_when_an_answer_completes_a_sequence(
-    scene: FieldScene,
-) -> None:
-    fields = _fields(scene)
-    _cover, offer, events = _four_records(scene, fields)
-    scene.world.arrive(*events[0])
-    with scene.world.own.transaction() as connection:
-        connection.execute(
-            "UPDATE batch SET state = ? WHERE id = ?",
-            (BatchState.COMPLETE.value, str(offer.batch)),
-        )
-
-    scene.world.arrive(*events[2], *events[3])
-
-    assert (_free(scene, offer.batch), _held(scene, offer.batch)) == (
-        set(),
-        {str(each) for each in offer.sequences},
-    )
-
-
-# Any order of arrival of the field records and the answers.
 
 
 def _four_records(
     scene: FieldScene, fields: Fields
 ) -> tuple[ObservationFieldId, Offer, list[list[Record]]]:
-    """Arrange the batch of the order test and write its four records without landing them.
+    """Arrange a batch of two sequences and write four records on it without landing them.
 
     The batch asks the cover (the field that annotators answer), the height that the cover
     depends on, and the tail. The height is Final on both sequences and the slope on the first
@@ -1176,29 +1145,24 @@ def _four_records(
     )
 
 
-@settings(
-    max_examples=24, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture]
-)
-@given(order=st.permutations(range(4)))
-def test_any_order_of_arrival_asks_the_same_fields_and_frees_the_same_sequences(
-    order: list[int], tmp_path_factory: pytest.TempPathFactory
+def test_a_batch_that_is_no_longer_open_frees_nothing_when_an_answer_completes_a_sequence(
+    scene: FieldScene,
 ) -> None:
-    # Only the first sequence is complete in the end, though the second is complete for a while
-    # in some orders, and the cover is Final on both once the answers arrived.
-    with FieldScene.open(tmp_path_factory.mktemp("order"), founding=_FOUNDING) as scene:
-        fields = _fields(scene)
-        cover, offer, events = _four_records(scene, fields)
-        first, second = offer.sequences
-
-        scene.world.arrive(*(record for position in order for record in events[position]))
-
-        states = scene.world.rows(
-            "SELECT DISTINCT state FROM field_of_a_sequence WHERE field = ?", str(cover)
+    fields = _fields(scene)
+    _cover, offer, events = _four_records(scene, fields)
+    scene.world.arrive(*events[0])
+    with scene.world.own.transaction() as connection:
+        connection.execute(
+            "UPDATE batch SET state = ? WHERE id = ?",
+            (BatchState.COMPLETE.value, str(offer.batch)),
         )
-        assert states == [("Final",)]
-        assert _asked(scene, offer.batch) == {str(cover), str(fields.slope)}
-        assert (_free(scene, offer.batch), _held(scene, offer.batch)) == (
-            {str(first)},
-            {str(second)},
-        )
-        assert _listed(scene, offer.batch) == {str(second)}
+
+    scene.world.arrive(*events[2], *events[3])
+
+    assert (_free(scene, offer.batch), _held(scene, offer.batch)) == (
+        set(),
+        {str(each) for each in offer.sequences},
+    )
+
+
+# Any order of arrival of the field records and the answers.

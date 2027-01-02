@@ -11,6 +11,7 @@ laptop reads its plan through the real storage adapter over the fake cloud store
 for rclone's «core/stats», at the speed at which the laptop's files take three minutes.
 """
 
+import dataclasses
 import datetime as dt
 import uuid
 from collections.abc import Callable, Mapping
@@ -50,6 +51,7 @@ from tests.support.rule_contract import bare_parameters
 from tests.support.storage_console import ConsoleScript
 from tests.support.store_room import grant_role
 from tests.support.synchronisation import FakeStopwatch
+from tests.support.take import Scene
 
 if TYPE_CHECKING:
     from tests.scenario_bindings.synchronisation.uc_10 import Uc10World
@@ -193,10 +195,11 @@ def _laptop(world: "Uc10World", inner: World) -> Computer:
 def _write_the_season(world: World, batch: FoundedBatch, episode: FirstEpisode) -> None:
     """Send each act in its order, over two bundled weeks and the week that is still open.
 
-    Three annotators agree in the first week, so their fields become Final. In the second week a
-    stricter rule version asks a fourth answer, which reopens them, and a calibration weighs the
-    three. The fourth answer comes in the open week, so the laptop reaches the same fields only
-    from the bundles and the loose files together.
+    Three annotators agree in the first week, so their fields become Final and the sequence leaves
+    its batch. In the second week a stricter rule version asks a fourth answer, which reopens them,
+    and a calibration weighs the three. The sequence stays free, so a coordinator offers it in a
+    second batch. The fourth answer comes there in the open week, so the laptop reaches the same
+    fields only from the bundles and the loose files together.
     """
     scene = batch.world
     senders: dict[PersonId, Computer] = {}
@@ -232,9 +235,14 @@ def _write_the_season(world: World, batch: FoundedBatch, episode: FirstEpisode) 
     scene.outbox.append(calibration)
     send_written()
     _pack_on_monday(world, episode)
-    voters.append(batch.take())
+    offer = Scene(scene).annotation_batch(
+        sequences=1, founded=batch.offer.fields, held=batch.offer.sequences
+    )
     send_written()
-    batch.answer(voters[-1], "Animal", "Camina")
+    again = dataclasses.replace(batch, offer=offer)
+    voters.append(again.take())
+    send_written()
+    again.answer(voters[-1], "Animal", "Camina")
     send_written()
     for folder in (THIRD, COORDINATORS):
         _send_other(world, folder)

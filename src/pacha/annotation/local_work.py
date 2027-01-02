@@ -15,7 +15,7 @@ from uuid import UUID
 
 from pacha.annotation.domain import CLOSED_STATES, LocalWork
 from pacha.shared_kernel.dtos import SequenceAnswer, UnsavedWork
-from pacha.shared_kernel.enumerations import BatchKind
+from pacha.shared_kernel.enumerations import BatchKind, MembershipEnd
 from pacha.shared_kernel.files import OwnFile, to_column
 from pacha.shared_kernel.identifiers import (
     AssignmentId,
@@ -57,18 +57,21 @@ _LAST_SIZE: Final = "SELECT size FROM last_batch_size WHERE coordinator = ? AND 
 _CLOSE_GUIDE: Final = "INSERT OR IGNORE INTO closed_guide (person) VALUES (?)"
 _GUIDE_CLOSED: Final = "SELECT 1 FROM closed_guide WHERE person = ?"
 # An annotator sets aside whole sequences of an annotation batch only (UC-02 V11.1), so her kept
-# answers belong to the assignment through the sequences that its batch holds by membership.
+# answers belong to the assignment through the sequences of its batch. One that the batch freed as
+# complete stays within her reach, so her unsaved correction of it comes back too (UC-02 V10, E2.1).
 # When her assignment closes, her work on the sequence she had open is lost, and she may take the
 # same batch again (UC-02 E4, D-541). A sequence left open in another assignment therefore stays
 # out. The row names the assignment, because two times cannot tell: a computer whose clock runs
 # behind dates her work before the issue of the assignment in which she did it (D-371).
 _ANSWERS_OF: Final = (
-    "SELECT u.sequence, u.answer, u.left_open_at FROM unsaved_answer AS u"
+    "SELECT u.sequence, u.answer, u.left_open_at"  # noqa: S608  # nosec B608  # Joins a constant only.
+    " FROM unsaved_answer AS u"
     " JOIN assignment AS a ON a.holder = u.annotator"
     " JOIN batch_assignment AS b ON b.id = a.id"
     " WHERE a.id = ? AND (u.left_open_in IS NULL OR u.left_open_in = a.id)"
     " AND EXISTS (SELECT 1 FROM batch_membership AS m"
-    " WHERE m.batch = b.batch AND m.sequence = u.sequence AND m.held = 1)"
+    " WHERE m.batch = b.batch AND m.sequence = u.sequence"
+    f" AND (m.held = 1 OR m.freed_because = '{MembershipEnd.COMPLETE.value}'))"
     " ORDER BY u.place"
 )
 # A person works a field only while a review batch or an escalation holds it for her
@@ -106,9 +109,9 @@ _FIELD_WORK_OF: Final = (
 def read_open_work(connection: sqlite3.Connection, assignment: AssignmentId) -> LocalWork:
     """Read the unsaved work of an assignment's holder on its sequences and fields.
 
-    A sequence or field that left the batch drops out of the work, since the assignment no
-    longer holds it: a coordinator frees a sequence (UC-06 V8), and a field leaves its review
-    batch once it stops being doubtful (UC-06 V5).
+    A sequence or field that the assignment no longer reaches drops out of the work: a coordinator
+    frees a sequence (UC-06 V8), and a field leaves its review batch once it stops being doubtful
+    (UC-06 V5). A sequence that the batch freed as complete stays in the work (UC-02 V10).
 
     Args:
         connection: A connection to Annotation's own file; a read-only one serves too.

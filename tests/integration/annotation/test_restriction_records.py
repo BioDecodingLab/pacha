@@ -53,6 +53,7 @@ from tests.support.field_update_contract import (
 )
 from tests.support.fields import COORDINATOR, EXPERT, FieldScene, draft, value_row
 from tests.support.rule_contract import bare_parameters, field_of
+from tests.support.take import Scene
 
 _FOUNDING = founding_record(FakeClock())
 _ADMITTED = FieldReaders.COORDINATORS_EXPERTS_AND_SPECIALISTS
@@ -538,7 +539,13 @@ def test_an_open_batch_asks_a_restricted_field_no_more_and_asks_it_again_after_t
 ) -> None:
     with FieldScene.open(tmp_path) as scene:
         field = create_burrow(scene)
-        batch = annotate(scene, field)
+        # The batch asks another field too. One that asked the restricted field alone would have
+        # nothing left to ask, and so be Complete.
+        other = scene.create(draft("Pendiente"))
+        scene.world.arrive(*scene.acts_from())
+        batches = Scene(scene.world)
+        batch = batches.annotation_batch(sequences=1, founded=(field, other))
+        scene.world.arrive(*batches.written())
         asked = (
             "SELECT observation_field FROM annotation_batch_asked_fields WHERE annotation_batch = ?"
         )
@@ -551,7 +558,7 @@ def test_an_open_batch_asks_a_restricted_field_no_more_and_asks_it_again_after_t
         scene.world.arrive(*scene.acts_from())
         lifted = scene.world.rows(asked, str(batch.batch))
 
-        assert (len(before), len(restricted), len(lifted)) == (1, 0, 1)
+        assert (len(before), len(restricted), len(lifted)) == (2, 1, 2)
 
 
 def test_a_restriction_that_only_waits_changes_no_batch(tmp_path: Path) -> None:

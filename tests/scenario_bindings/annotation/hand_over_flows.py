@@ -58,6 +58,8 @@ _SILENT_ANSWERS: Final = 2
 """How many of its 3 sequences the silent person of V1 answered."""
 _TOBIAS_ANSWERS: Final = 30
 """How many of the 40 sequences of V2 Tobias answered before he stopped volunteering."""
+_HEIGHTS_OF_V5: Final = {"Ana": "10", "Bruno": "20", "Cleo": "30"}
+"""The height that each of the others gives in V5; the person of the scenario gives 40."""
 _SEQUENCES_OF_V5: Final = 50
 _OTHERS_OF_V5: Final = ("Ana", "Bruno", "Cleo")
 """The people who answered beside Iker in V5; the scenario speaks of «the others» only."""
@@ -180,14 +182,16 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
         # from the two others, needs a fourth person (D-901).
         del step
         scene = self.flows.scene
-        offer = scene.annotation_batch(sequences=_SEQUENCES_OF_V5, fields=2)
+        # The batch also asks a height, on which nobody agrees. Every sequence therefore still waits
+        # for other people's answers, and none leaves the batch as complete.
+        offer = scene.annotation_batch(sequences=_SEQUENCES_OF_V5, fields=3)
         self.flows.batches[found[2]] = offer
         self.flows.world.media.sizes[offer.batch] = MEDIA_BYTES
         OfferScene(scene).describe(offer.sequences)
-        _, count = offer.fields
         with self.flows.world.own.transaction() as connection:
-            connection.execute(
-                "UPDATE observation_field SET kind = 'number' WHERE id = ?", (str(count),)
+            connection.executemany(
+                "UPDATE observation_field SET kind = 'number' WHERE id = ?",
+                [(str(number),) for number in offer.fields[1:]],
             )
         *first_three, cleo = (found[1], *_OTHERS_OF_V5)
         for name in first_three:
@@ -209,7 +213,7 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
     def _answer_both_fields(
         self, name: str, offer: Offer, index: int, found: re.Match[str]
     ) -> None:
-        species, count = offer.fields
+        species, count, height = offer.fields
         kind, number = self._answer_of(name, index, found[1])
         self.flows.answering.answer(
             self._person(name),
@@ -217,6 +221,7 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
             offer.sequences[index],
             chose(species, self.flows.value(offer, kind)),
             given_value(count, number),
+            given_value(height, _HEIGHTS_OF_V5.get(name, "40")),
             land=False,
         )
 
@@ -356,7 +361,7 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
         # each field that the batch asks, so he gives his species again beside the new count.
         del step
         offer = next(iter(self.flows.batches.values()))
-        species, count = offer.fields
+        species, count, height = offer.fields
         issued = self._service.get_open_assignment(
             self._person(found[1]), AssignmentKind.ANNOTATION
         )
@@ -376,6 +381,7 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
                 sequence,
                 chose(species, self.flows.value(offer, kind)),
                 given_value(count, "2"),
+                given_value(height, "40"),
                 land=False,
                 check_rules=True,
             )
@@ -482,8 +488,10 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
     def _answered_figure(self, found: re.Match[str], step: Step) -> bool:
         del step
         summary = self._summary()
-        sequences = {each.sequence_field for each in self.shown["answers"]}
-        return summary.answer_count == 2 * int(found[1]) and len(sequences) == 2 * int(found[1])
+        fields = {each.sequence_field for each in self.shown["answers"]}
+        # The person answered each field that the batch asks on every one of those sequences.
+        expected = len(next(iter(self.flows.batches.values())).fields) * int(found[1])
+        return summary.answer_count == expected == len(fields)
 
     def _figures(self, observation_field: ObservationFieldId, own: int, others: int) -> bool:
         (agreement,) = (each for each in self._summary().fields if each.field == observation_field)
@@ -508,7 +516,12 @@ class HandOverFlows:  # pylint: disable=too-many-public-methods  # One method fo
     def _suggests_counts(self, found: re.Match[str], step: Step) -> bool:
         del found, step
         offer = next(iter(self.flows.batches.values()))
-        found_suggestions = {each.field: each.suggestion for each in self._summary().fields}
+        # Nobody agrees on the height, so PACHA suggests nothing on it.
+        found_suggestions = {
+            each.field: each.suggestion
+            for each in self._summary().fields
+            if each.suggestion is not DiscardSuggestion.CANNOT_JUDGE_YET
+        }
         return found_suggestions == {
             offer.fields[0]: DiscardSuggestion.KEEP,
             offer.fields[1]: DiscardSuggestion.DISCARD,

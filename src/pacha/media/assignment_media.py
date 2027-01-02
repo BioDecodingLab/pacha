@@ -568,8 +568,8 @@ class AssignmentMedia:
         """Read the takes that this computer serves: each open take's sequences, and all taken.
 
         Returns:
-            The sequences that the batch of each open take holds now, and every sequence that a
-            batch of the takes served here has held.
+            The sequences that each open take still reaches in its batch, and every sequence that
+            a batch of the takes served here has held.
         """
         assignments = self._ports.assignments
         computers = self._ports.computers
@@ -588,9 +588,12 @@ class AssignmentMedia:
         for (holder, batch), record in latest.items():
             taken_sequences.update(assignments.sequences_ever_in(batch))
             if assignments.is_open(holder, batch):
-                open_sequences[OpenTake(holder, batch, record)] = set(
-                    assignments.sequences_of(batch)
-                )
+                # A sequence that the batch freed as complete stays with the assignments that
+                # cover it, whose people may still correct it, so its media stay too (UC-02 V10,
+                # V12).
+                open_sequences[OpenTake(holder, batch, record)] = assignments.sequences_of(
+                    batch
+                ) | assignments.completed_sequences_covered(holder, batch)
         return open_sequences, taken_sequences
 
     # The next two methods run on the downloading thread, which ``prepare`` lends and ``start``

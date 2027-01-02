@@ -94,7 +94,8 @@ class StandingReads:
         # removal matches it and it stays. The statement reads the fields that her batch does not
         # ask too, since a Final blank leaves her nothing to answer whoever asked the type (D-277).
         rows = self._connection.execute(
-            "SELECT field, state, final_blank FROM field_of_a_sequence WHERE sequence = ?"
+            "SELECT field, state, final_blank, track IS NOT NULL FROM field_of_a_sequence"
+            " WHERE sequence = ?"
             " AND NOT EXISTS (SELECT 1 FROM removal_record r"
             "  WHERE r.removed = field_of_a_sequence.track)",
             (str(sequence),),
@@ -104,8 +105,12 @@ class StandingReads:
             rows_by_field(
                 (
                     ObservationFieldId(uuid.UUID(str(field))),
-                    RowState(FieldState(str(state)), final_blank=bool(blank)),
+                    RowState(
+                        FieldState(str(state)),
+                        final_blank=bool(blank),
+                        names_track=bool(on_track),
+                    ),
                 )
-                for field, state, blank in rows
+                for field, state, blank, on_track in rows
             ),
         )

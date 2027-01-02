@@ -1,11 +1,12 @@
-"""Judges the open annotation batches again when their fields change (UC-43, UC-06, D-904).
+"""Judges the open annotation batches again when their fields or sequences change (UC-43, UC-06).
 
 Two things change what an open batch holds. A change of a field changes the fields that the batch
 asks, and a change of the states of a sequence's fields may complete the sequence. The first class
 rewrites the rows of the asked fields from the batch's record and the versions of the fields that
-arrived; the second ends the stay of each complete sequence in its batch, so the batch frees it
-(D-904, D-269). Both read what every computer holds alike, so a replay in arrival order rebuilds
-the same rows, and a second handing of a record changes nothing (D-370, C52 of D-1079).
+arrived. The second ends the stay of each complete sequence in its batch, so the batch frees it
+and is Complete with its last one (D-904, D-269). Both read what every computer holds alike, so a
+replay in arrival order rebuilds the same rows, and a second handing of a record changes nothing
+(D-370, C52 of D-1079).
 """
 
 import json
@@ -15,7 +16,12 @@ from collections.abc import Iterable
 from typing import Final
 
 from pacha.annotation.batch_fields import FieldHistory, HistoryOf, asked_fields
-from pacha.annotation.batch_records import asked_by, refresh_sequences, states_of
+from pacha.annotation.batch_records import (
+    asked_by,
+    complete_batch_without_sequences,
+    refresh_sequences,
+    states_of,
+)
 from pacha.annotation.consensus.review_queue import sequences_of
 from pacha.shared_kernel.enumerations import BatchState, MembershipEnd
 from pacha.shared_kernel.files import to_column
@@ -29,31 +35,26 @@ from pacha.shared_kernel.identifiers import (
 from pacha.shared_kernel.sequence_states import is_complete
 from pacha.shared_kernel.values import ArrivalKey
 
-# A batch that is cancelled or deleted keeps the fields that its answers were given to (UC-43
-# Update step 4).
+# A batch that is complete, cancelled or deleted keeps the fields that its answers were given to
+# (UC-43 Update step 4).
 _OPEN_BATCHES: Final = (
     "SELECT a.id FROM annotation_batch a JOIN batch b ON b.id = a.id WHERE b.state = ?"
     " ORDER BY a.id"
 )
 _STATE_OF_BATCH: Final = "SELECT state FROM batch WHERE id = ?"
-_COMPLETE: Final = MembershipEnd.COMPLETE.value
-# The open batches that keep a stay of the sequence; which stays the rule may end or give back is
-# left to _STAYS_OF_BATCH.
-_OPEN_BATCHES_OF: Final = (
+_OPEN_BATCHES_HOLDING: Final = (
     "SELECT DISTINCT m.batch FROM batch_membership m JOIN batch b ON b.id = m.batch"
-    " WHERE m.sequence = ? AND b.state = ? ORDER BY m.batch"
+    " WHERE m.sequence = ? AND m.held = 1 AND b.state = ? ORDER BY m.batch"
 )
-# The stays of a batch that this rule may end or give back, of one sequence or of all of them: the
-# ones the batch holds and the ones it freed as complete, never the ones that a coordinator's
-# freeing or a withdrawal ended (D-537, UC-06 V8). A stay counts only once its own record and its
-# batch's record arrived: a record that waits is on its author's computer alone, and every other
-# computer frees the sequence at the arrival of the later of the two (D-370, C52 of D-1079).
-_STAYS_OF_BATCH: Final = (
-    "SELECT m.id, m.sequence, m.held, m.period FROM batch_membership m"
+# The stays that the batch holds, of one sequence or of all of them. A stay that ended stays ended,
+# whatever ended it (D-494). A stay counts only once its own record and its batch's record arrived:
+# a record that waits is on its author's computer alone, and every other computer frees the
+# sequence at the arrival of the later of the two (D-370, C52 of D-1079).
+_HELD_STAYS: Final = (
+    "SELECT m.id, m.sequence, m.period FROM batch_membership m"
     " JOIN annotation_batch a ON a.id = m.batch"
-    " WHERE m.batch = ? AND m.arrived = 1 AND a.arrived = 1"
-    " AND (m.held = 1 OR m.freed_because = ?) AND (?3 IS NULL OR m.sequence = ?3)"
-    " ORDER BY m.sequence"
+    " WHERE m.batch = ?1 AND m.held = 1 AND m.arrived = 1 AND a.arrived = 1"
+    " AND (?2 IS NULL OR m.sequence = ?2) ORDER BY m.sequence"
 )
 
 
@@ -157,24 +158,20 @@ class AskedFieldRows:
 
 
 class CompleteSequences:
-    """Frees the complete sequences of an open annotation batch whose fields changed.
+    """Frees each sequence of an open annotation batch as soon as that sequence is complete.
 
     A sequence is complete when every field its batch asks is Final: answered, answered not
-    visible, or closed by the experts as not decidable (D-269, D-904). A Final blank spares the
-    fields that no answer describes, so they keep no sequence open (D-277). The batch frees it by
-    ending its membership with the reason «complete», at the arrival of the record that made the
-    batch judge again. The rule reads the fields that the batch asks and the states of the
-    sequence now, so a sequence that stops being complete, because a change of dependencies asks
-    a field that is not Final, takes its place in the batch again, and every order of arrival
-    leaves the same sequences free. A coordinator's freeing and a withdrawal end a stay with their
-    own reasons, and this rule never touches them. A stay whose record or whose batch's record
-    still waits is left as it is, so the sequence leaves at the arrival of the later of the two,
-    as it does on every other computer.
+    visible, or closed by the experts as not decidable (D-269, D-904). A Final blank completes its
+    sequence too (D-277). The batch frees the sequence by ending its stay with the reason
+    «complete», at the arrival of the record that made the batch judge again, and the batch is
+    Complete with its last one (UC-06 V10.1). A stay whose record or whose batch's record still
+    waits is left as it is, so the sequence leaves at the arrival of the later of the two, as it
+    does on every other computer.
 
-    Only a batch whose asked fields differ from its record's frees a sequence. A batch that asks
-    what its record named keeps a sequence that its answers completed, as it always did, so a
-    late answer of an assignment still reaches it (UC-02 E10, UC-19 E7); the general freeing of
-    UC-06 E2 waits for a task of its own.
+    A freed sequence stays free (D-494). A correction, a discard, a late answer, a new version of
+    the rule or a changed field may open it again, and then a coordinator puts it into a new
+    partition (UC-02 V10.4, UC-07 V5.2). The people whose open assignments cover the sequence
+    still answer it (``BatchActReads.reachable_sequences``).
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -186,10 +183,10 @@ class CompleteSequences:
         self._connection = connection
 
     def judge_batch(self, batch: BatchId, arrival: ArrivalKey | None) -> None:
-        """Judge each sequence of the batch again, the sequences it freed as complete included.
+        """Judge each sequence that the batch holds again.
 
-        A batch that is not open frees nothing and takes nothing back, so a second handing of its
-        record, after a cancellation, changes no stay (C52 of D-1079).
+        A batch that is not open frees nothing, so a second handing of its record, after a
+        cancellation, changes no stay (C52 of D-1079).
 
         Args:
             batch: The annotation batch.
@@ -201,7 +198,7 @@ class CompleteSequences:
             self._judge(batch, None, arrival)
 
     def judge_sequences(self, sequences: Iterable[SequenceId], arrival: ArrivalKey | None) -> None:
-        """Judge the given sequences again in each open batch that holds them or freed them.
+        """Judge the given sequences again in each open batch that holds them.
 
         Args:
             sequences: The sequences whose fields were judged again.
@@ -209,7 +206,7 @@ class CompleteSequences:
         """
         for sequence in sorted(sequences, key=str):
             for (batch,) in self._connection.execute(
-                _OPEN_BATCHES_OF, (str(sequence), BatchState.OPEN.value)
+                _OPEN_BATCHES_HOLDING, (str(sequence), BatchState.OPEN.value)
             ).fetchall():
                 self._judge(BatchId(uuid.UUID(str(batch))), sequence, arrival)
 
@@ -227,47 +224,32 @@ class CompleteSequences:
     def _judge(self, batch: BatchId, only: SequenceId | None, arrival: ArrivalKey | None) -> None:
         # A record that waits is on its author's computer alone, and every other computer would
         # judge the batch without it, so it frees nothing until it arrives (D-370, D-904). The
-        # same holds for the records of the batch and of its stays, which _STAYS_OF_BATCH reads.
+        # same holds for the records of the batch and of its stays, which _HELD_STAYS reads.
         if arrival is None:
             return
         asked = asked_by(self._connection, batch)
-        recorded = _recorded(self._connection, batch)
-        # The sequences with a stay that this rule may end or give back: the ones the batch holds
-        # and the ones it freed as complete.
-        stays = self._connection.execute(
-            _STAYS_OF_BATCH, (str(batch), _COMPLETE, None if only is None else str(only))
-        ).fetchall()
-        changed = False
-        for membership, sequence, held, period in stays:
-            leaves = asked != recorded and is_complete(
-                asked, states_of(self._connection, SequenceId(uuid.UUID(str(sequence))))
-            )
-            if leaves and held:
-                self._end_stay(str(membership), json.loads(str(period)), arrival)
-                changed = True
-            elif not leaves and not held:
-                self._hold_again(str(membership), json.loads(str(period)))
-                changed = True
-        if changed:
-            refresh_sequences(self._connection, RecordId(batch))
+        leaving = [
+            (str(membership), json.loads(str(period)))
+            for membership, sequence, period in self._connection.execute(
+                _HELD_STAYS, (str(batch), None if only is None else str(only))
+            ).fetchall()
+            if is_complete(asked, states_of(self._connection, SequenceId(uuid.UUID(str(sequence)))))
+        ]
+        if not leaving:
+            return
+        for membership, period in leaving:
+            self._end_stay(membership, period, arrival)
+        refresh_sequences(self._connection, RecordId(batch))
+        complete_batch_without_sequences(self._connection, batch, arrival)
 
     def _end_stay(self, membership: str, period: dict[str, object], arrival: ArrivalKey) -> None:
         # The period keeps its start and takes the arrival's stamp as its end (C54.period).
         period["end"] = to_column(arrival.stamp)
         self._connection.execute(
             "UPDATE batch_membership SET held = 0, freed_because = ?, period = ? WHERE id = ?",
-            (MembershipEnd.COMPLETE.value, _period(period), membership),
+            (
+                MembershipEnd.COMPLETE.value,
+                json.dumps(period, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+                membership,
+            ),
         )
-
-    def _hold_again(self, membership: str, period: dict[str, object]) -> None:
-        # A change of the fields that the batch asks made the sequence incomplete again, so its
-        # stay has no end and no reason.
-        period["end"] = None
-        self._connection.execute(
-            "UPDATE batch_membership SET held = 1, freed_because = NULL, period = ? WHERE id = ?",
-            (_period(period), membership),
-        )
-
-
-def _period(period: dict[str, object]) -> str:
-    return json.dumps(period, sort_keys=True, separators=(",", ":"), ensure_ascii=False)

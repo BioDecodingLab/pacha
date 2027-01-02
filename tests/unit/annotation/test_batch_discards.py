@@ -25,7 +25,8 @@ _REOPENED = ("Unannotated", 0.0, 3, None)
 def scene(tmp_path: Path) -> Iterator[VoteScene]:
     """A founded organisation whose batch has three annotators who agree on both of its fields."""
     with PartitionWorld.open(tmp_path / "world") as world:
-        made = VoteScene.found(world)
+        # Nobody answers the second sequence, so the batch stays open.
+        made = VoteScene.found(world, sequences=2)
         for voter in (made.first, made.annotator(), made.annotator()):
             made.answer(voter)
         made.arrive_written()

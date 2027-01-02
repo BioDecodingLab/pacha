@@ -136,7 +136,7 @@ def test_a_history_refuses_dependencies_that_it_never_named() -> None:
 
 
 def test_thirty_of_a_hundred_sequences_are_complete_once_the_field_leaves() -> None:
-    final = RowState(FieldState.FINAL, final_blank=False)
+    final = RowState(FieldState.FINAL, final_blank=False, names_track=False)
     species_final = [{SPECIES: [final]} if n < 30 else {} for n in range(100)]
     asked = asked_fields(frozenset({SPECIES, TAIL}), _reading({TAIL: _history(ended=True)}))
 

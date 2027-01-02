@@ -84,14 +84,14 @@ _ASSIGNMENTS: Final = (
 # since the observation type decides whether the sequence is a blank also in a batch that does not
 # ask it (D-277).
 STATES_OF_SEQUENCE: Final = (
-    "SELECT s.id, s.field, s.state, s.final_blank FROM field_of_a_sequence s"
+    "SELECT s.id, s.field, s.state, s.final_blank, s.track IS NOT NULL FROM field_of_a_sequence s"
     " WHERE s.sequence = ?"
     " AND s.arrived_at IS NOT NULL"
     " AND NOT EXISTS (SELECT 1 FROM removal_record r"
     " WHERE r.removed = s.track AND r.arrived_at IS NOT NULL)"
 )
-"""Each row that decides whether a sequence is complete in a batch, with its field, its state and
-whether it is Final as blank.
+"""Each row that decides whether a sequence is complete in a batch, with its field, its state,
+whether it is Final as blank and whether it names a track.
 
 The rule page's preview reads the same rows, to tell which sequences a version would complete.
 """
@@ -110,9 +110,11 @@ def states_of(connection: sqlite3.Connection, sequence: SequenceId) -> StatesByF
     return rows_by_field(
         (
             ObservationFieldId(uuid.UUID(str(field))),
-            RowState(FieldState(str(state)), final_blank=bool(blank)),
+            RowState(FieldState(str(state)), final_blank=bool(blank), names_track=bool(on_track)),
         )
-        for _, field, state, blank in connection.execute(STATES_OF_SEQUENCE, (str(sequence),))
+        for _, field, state, blank, on_track in connection.execute(
+            STATES_OF_SEQUENCE, (str(sequence),)
+        )
     )
 
 
@@ -438,6 +440,76 @@ def refresh_sequences(connection: sqlite3.Connection, batch: RecordId) -> None:
     )
 
 
+# A stay that waits is on its author's computer alone, so it neither keeps the batch open nor
+# ends it. Every other computer judges the stay when its record arrives (D-370).
+_COMPLETE_BATCH: Final = (
+    "UPDATE batch SET state = :complete, completed_at = :stamp WHERE id = :batch AND state = :open"
+    " AND NOT EXISTS (SELECT 1 FROM batch_membership m"
+    "  WHERE m.batch = :batch AND m.held = 1 AND m.arrived = 1)"
+    " AND EXISTS (SELECT 1 FROM batch_membership m"
+    "  WHERE m.batch = :batch AND m.freed_because = :as_complete)"
+)
+_REOPEN_BATCH: Final = (
+    "UPDATE batch SET state = :open, completed_at = NULL WHERE id = :batch AND state = :complete"
+    " AND EXISTS (SELECT 1 FROM batch_membership m"
+    "  WHERE m.id = :membership AND m.batch = :batch AND m.held = 1 AND m.arrived = 1)"
+)
+
+
+def complete_batch_without_sequences(
+    connection: sqlite3.Connection, batch: BatchId, arrival: ArrivalKey
+) -> None:
+    """Mark an open annotation batch Complete once it has let its last sequence go (UC-06 V10.1).
+
+    Every handler that ends a stay calls this after it, because the last stay may end as
+    complete, by a coordinator's freeing or by a withdrawal. A batch whose sequences were all
+    withdrawn or moved out completed nothing, so it keeps its state. So does a batch that is
+    cancelled, deleted or Complete already, which makes a second handing change nothing (C52 of
+    D-1079).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        batch: The batch.
+        arrival: The arrival of the record that ended the stay; its stamp becomes the moment at
+            which the batch was completed.
+    """
+    connection.execute(
+        _COMPLETE_BATCH,
+        {
+            "batch": str(batch),
+            "stamp": to_column(arrival.stamp),
+            "open": BatchState.OPEN.value,
+            "complete": BatchState.COMPLETE.value,
+            "as_complete": MembershipEnd.COMPLETE.value,
+        },
+    )
+
+
+def reopen_batch_for(connection: sqlite3.Connection, batch: BatchId, membership: RecordId) -> None:
+    """Open a Complete batch again for a stay of its own partition that arrives after it ended.
+
+    The record of a batch does not say which sequences it holds, and the stays of one partition
+    arrive one by one. A first stay whose sequence is complete already therefore ends the batch
+    before the others come. Each later stay that the batch holds opens it again, so every order
+    of the stays leaves the same batch (D-370, C52 of D-1079).
+
+    Args:
+        connection: The connection to Annotation's own file.
+        batch: The batch that the stay names.
+        membership: The stay whose record arrived. One that waits, or that has ended, leaves the
+            batch as it is.
+    """
+    connection.execute(
+        _REOPEN_BATCH,
+        {
+            "batch": str(batch),
+            "membership": str(membership),
+            "open": BatchState.OPEN.value,
+            "complete": BatchState.COMPLETE.value,
+        },
+    )
+
+
 class _ActHandler:
     """The reading that the handlers of one act's records share: the file and its judge."""
 
@@ -540,7 +612,9 @@ class FreeingHandler(_ActHandler):
 
     A freeing that leaves the batch some sequence also narrows what each assignment of the batch
     covers and completes the assignments that have nothing left to answer (UC-06 V8.2). A freeing
-    that leaves none cancels the batch, and the cancellation closes the assignments instead.
+    that empties a batch in which nobody answered cancels it, and the cancellation closes the
+    assignments instead. A freeing that takes the unanswered rest of a batch that completed a
+    sequence leaves it Complete (UC-06 V10.1).
     """
 
     def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
@@ -564,6 +638,8 @@ class FreeingHandler(_ActHandler):
         refresh_sequences(self._connection, RecordId(body.batch))
         if body.act.kind is not BatchAct.FREE_AND_CANCEL:
             Coverage(self._connection).at_freeing(body.batch, frozenset(body.sequences), arrival)
+            # The record that cancels the batch sets its state when the act is a cancellation.
+            complete_batch_without_sequences(self._connection, body.batch, arrival)
 
     def _end(self, membership: str, batch: str, freeing: str, freed_at: object) -> None:
         row = self._connection.execute(

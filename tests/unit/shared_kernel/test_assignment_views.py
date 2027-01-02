@@ -14,7 +14,7 @@ import pytest
 
 from pacha.annotation.domain import BatchAssignment
 from pacha.media.adapters import AnnotationAssignments
-from pacha.shared_kernel.enumerations import AssignmentKind, AssignmentState
+from pacha.shared_kernel.enumerations import AssignmentKind, AssignmentState, MembershipEnd
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import AssignmentId, BatchId, PersonId, RecordId, SequenceId
 from pacha.shared_kernel.values import ArrivalKey
@@ -31,13 +31,14 @@ _ENDED = (
 )
 
 
-def _take(
+def _take(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A seeded take has these parts.
     files: ModuleFiles,
     holder: PersonId,
     batch: BatchId,
     state: AssignmentState,
     *,
     arrived: bool = True,
+    covers: SequenceId | None = None,
 ) -> None:
     # Annotation keeps the take's arrival in the column of its covered sequences, which stays
     # without one while the take's file waits for its stamp (BatchAssignment.column).
@@ -50,7 +51,7 @@ def _take(
         ISSUED_AT,
         kind=AssignmentKind.ANNOTATION,
         batch=batch,
-        covered_sequences=frozenset({SequenceId(uuid.uuid4())}),
+        covered_sequences=frozenset({covers or SequenceId(uuid.uuid4())}),
         arrival=arrival,
     ).column()
     row = {"id": take, "holder": holder, "assigned_by": holder, "state": state}
@@ -117,6 +118,24 @@ def test_an_open_take_of_another_batch_leaves_this_batch_closed(module_files: Mo
     _take(module_files, holder, BatchId(uuid.uuid4()), AssignmentState.BEING_WORKED)
 
     assert not _is_open(module_files, holder, batch)
+
+
+@pytest.mark.parametrize("arrived", [True, False], ids=["arrived", "waiting"])
+def test_a_completed_sequence_counts_as_covered_once_the_take_arrived(
+    module_files: ModuleFiles, *, arrived: bool
+) -> None:
+    (holder, batch), completed = _new(), SequenceId(uuid.uuid4())
+    _take(module_files, holder, batch, AssignmentState.ISSUED, arrived=arrived, covers=completed)
+    stay = {"batch": batch, "sequence": completed, "held": False}
+    module_files.arrange(
+        Module.ANNOTATION,
+        "batch_membership",
+        {**stay, "freed_because": MembershipEnd.COMPLETE},
+    )
+
+    covered = _assignments(module_files).completed_sequences_covered(holder, batch)
+
+    assert covered == ({completed} if arrived else set())
 
 
 def test_a_batch_has_held_its_freed_sequences_and_its_released_doubtful_fields(

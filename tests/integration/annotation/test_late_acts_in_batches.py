@@ -23,7 +23,6 @@ from pacha.shared_kernel.enumerations import (
     AssignmentKind,
     AssignmentState,
     HandBackReason,
-    MembershipEnd,
     NotCountedReason,
     ReviewReason,
     Role,
@@ -33,10 +32,9 @@ from pacha.shared_kernel.identifiers import FieldValueId, PersonId, RecordId
 from pacha.shared_kernel.records import Record, Verdict
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
-from tests.support.batch_places import coordinator, still_allowed_on
+from tests.support.batch_places import coordinator, hold_the_sequences, still_allowed_on
 from tests.support.bus import stamp_at
 from tests.support.consensus import FoundedBatch, Voter
-from tests.support.partition_data import end_membership
 from tests.support.records import sample_record
 from tests.support.review_answers import ReviewScene
 from tests.support.review_votes import seed_vote
@@ -215,11 +213,6 @@ def _state_of_the_holder(scene: ReviewScene) -> AssignmentState:
     return AssignmentState(str(state))
 
 
-def _free_as_complete(batch: FoundedBatch) -> None:
-    """Free the complete sequence, as PACHA does once a field that the batch asks was deleted."""
-    end_membership(batch.world, batch.offer.batch, batch.sequence, MembershipEnd.COMPLETE)
-
-
 @pytest.mark.parametrize(
     ("agreeing", "waiting", "lacks"),
     [(1, 0, 1), (1, 1, 0), (2, 1, -1)],
@@ -245,21 +238,22 @@ def test_a_batch_lacks_the_people_whom_its_offer_takes_once_the_late_answer_coun
     assert completing == (holders if lacks < 0 else set())
 
 
-def test_a_batch_takes_a_person_for_the_sequence_that_a_late_answer_brings_back(
+def test_a_batch_takes_nobody_for_a_freed_sequence_that_a_late_answer_reopens(
     world: PartitionWorld,
 ) -> None:
-    # Three annotators finished the first sequence, so the batch freed it, and hold the second.
+    # Three annotators finished the first sequence, so the batch freed it, and the same three hold
+    # the second. The late answer contradicts them, and a new partition asks for the first one.
     first, _ = FoundedBatch.found(world, sequences=2).with_the_next_sequence()
     late = _answered_late((first, "Persona"))
     for _ in range(3):
         _answered(first, first)
     world.arrive(*late)
-    _free_as_complete(first)
 
     effect = _preview(world, _answers_in(late))
     _count(world, _answers_in(late))
 
-    assert (_lacks(effect), still_allowed_on(world, first.offer)) == (1, 1)
+    assert {each.sequence for each in effect.leaving_final} == {first.sequence}
+    assert (_lacks(effect), still_allowed_on(world, first.offer)) == (0, 0)
 
 
 def test_a_batch_that_lacks_as_many_people_as_before_is_in_neither_list(
@@ -361,6 +355,7 @@ def test_a_batch_takes_a_person_beside_one_who_finished_it_without_an_answer(
     for _ in range(2):
         _answered(batch, batch)
     world.arrive(*confirming, *late)
+    hold_the_sequences(world, batch.offer)
     _count(world, _answers_in(confirming))
     with world.own.transaction() as connection:
         connection.execute(
@@ -376,7 +371,7 @@ def test_a_batch_takes_a_person_beside_one_who_finished_it_without_an_answer(
     assert (_lacks(effect), still_allowed_on(world, batch.offer)) == (lacks, lacks)
 
 
-def test_an_assignment_stays_open_when_a_late_answer_brings_a_sequence_back(
+def test_a_late_answer_that_reopens_a_freed_sequence_leaves_nobody_work_on_it(
     world: PartitionWorld,
 ) -> None:
     # Three annotators finished the first sequence, one of them gave her place to a new holder, and
@@ -390,15 +385,18 @@ def test_an_assignment_stays_open_when_a_late_answer_brings_a_sequence_back(
         leaving.person, leaving.assignment, HandBackReason.NO_TIME, None
     )
     first.arrive_waiting()
-    _answered(first)
+    newcomer = _answered(first)
     world.arrive(*late)
-    _free_as_complete(first)
 
     effect = _preview(world, _answers_in(late))
 
-    # The new holder answered neither sequence, so the first one is left for them again.
-    assert sorted(each.becomes_done for each in effect.sequences_done_changing) == [False, True]
-    assert effect.assignments_becoming_complete == ()
+    # The new holder answered neither sequence. The late answer completes the second one, and the
+    # batch had freed the first one, so nothing is left for them.
+    assert {each.sequence for each in effect.leaving_final} == {first.sequence}
+    assert [(each.sequence, each.becomes_done) for each in effect.sequences_done_changing] == [
+        (second.sequence, True)
+    ]
+    assert newcomer.assignment in {each.assignment for each in effect.assignments_becoming_complete}
 
 
 def test_a_first_answer_that_the_arrival_check_refused_fills_a_place_once_it_counts(

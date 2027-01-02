@@ -553,6 +553,18 @@ class AnnotationAssignments:
         """
         return self._batches.sequences_of(batch)
 
+    def completed_sequences_covered(self, person: PersonId, batch: BatchId) -> set[SequenceId]:
+        """List the sequences that a batch freed as complete and that a person's work covers.
+
+        Args:
+            person: The holder.
+            batch: The batch.
+
+        Returns:
+            The sequences.
+        """
+        return self._assignments.completed_sequences_covered(person, batch)
+
     def get_batch_sequences(self, assignment: AssignmentId) -> set[SequenceId]:
         """List the sequences that the batch of an assignment holds now.
 

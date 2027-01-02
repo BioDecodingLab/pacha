@@ -73,6 +73,7 @@ from pacha.annotation.batch_records import (
     discarded_fields,
     ends_a_batch,
     refresh_sequences,
+    reopen_batch_for,
     withheld_by_act,
 )
 from pacha.annotation.batch_recount import AskedFieldRows, CompleteSequences
@@ -693,6 +694,9 @@ class BatchMembershipHandler:
             # A batch never holds a withdrawn sequence, even when its membership arrives after
             # the withdrawal (D-537).
             withdraw_from_batches(self._connection, SequenceId(_uuid(body, "sequence")))
+            # The stays of one partition arrive one by one, so an earlier one whose sequence was
+            # complete already may have ended the batch before this one came.
+            reopen_batch_for(self._connection, BatchId(batch), record.identifier)
             # A sequence that is complete already, such as one whose last unanswered field
             # ended before the membership arrived, leaves the batch as it enters, in whichever
             # order the file's records come (UC-43 Update step 4, D-904, C52 of D-1079).

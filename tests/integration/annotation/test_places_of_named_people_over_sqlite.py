@@ -19,7 +19,6 @@ from pacha.shared_kernel.enumerations import (
     FieldReaders,
     FileState,
     HandBackReason,
-    MembershipEnd,
     RefusalReason,
     Role,
 )
@@ -32,6 +31,7 @@ from tests.support.batch_places import (
     answered_by_three,
     ask_another_field,
     coordinator,
+    hold_the_sequences,
     three_people,
 )
 from tests.support.consensus import (
@@ -42,10 +42,8 @@ from tests.support.consensus import (
     take_batch,
 )
 from tests.support.media_facts import MediaFacts
-from tests.support.partition_data import end_membership
 from tests.support.review_draw import open_animal
 from tests.support.review_votes import seed_vote
-from tests.support.take import Scene
 
 
 @pytest.fixture
@@ -119,9 +117,11 @@ def _only_she_answered(batch: FoundedBatch) -> Voter:
     return replaced
 
 
-def _agree(batch: FoundedBatch, voters: list[Voter]) -> Voter:
+def _agree(batch: FoundedBatch, voters: list[Voter], *, holds: bool = True) -> Voter:
     for voter in voters:
         batch.answer(voter, "Animal", "Camina")
+    if holds:
+        hold_the_sequences(batch.world, batch.offer)
     batch.arrive_waiting()
     return voters[0]
 
@@ -131,16 +131,12 @@ def _all_three_agreed(batch: FoundedBatch) -> Voter:
 
 
 def _the_batch_freed_the_sequence(batch: FoundedBatch) -> Voter:
-    voters = three_people(batch)
-    # A batch whose fields changed since its record frees each sequence that is complete.
-    with batch.world.own.transaction() as connection:
-        connection.execute("UPDATE annotation_batch SET recorded_fields = '[]'")
-    return _agree(batch, voters)
+    return _agree(batch, three_people(batch), holds=False)
 
 
 def _its_animal_was_removed(batch: FoundedBatch) -> Voter:
     replaced = _all_three_agreed(batch)
-    _remove_animal(batch, batch.track)
+    _remove_animal(batch.world, batch.track)
     return replaced
 
 
@@ -148,13 +144,6 @@ def _another_animal_is_complete(batch: FoundedBatch) -> Voter:
     replaced = _all_three_agreed(batch)
     _add_a_complete_animal(batch)
     return replaced
-
-
-def _add_a_complete_animal(batch: FoundedBatch) -> None:
-    """Add a second animal to the sequence, which three other annotators answered alike."""
-    track = add_animal(batch.world, batch.sequence, (batch.kinds[0], batch.behaviours[0]))
-    _agree_on(batch, track, people=3)
-    _close_votes(batch, track)
 
 
 def _a_field_was_not_created_yet(batch: FoundedBatch) -> Voter:
@@ -166,12 +155,34 @@ def _a_field_was_not_created_yet(batch: FoundedBatch) -> Voter:
     return replaced
 
 
-def _remove_animal(batch: FoundedBatch, track: TrackId) -> None:
-    with batch.world.own.transaction() as connection:
+def _remove_animal(world: PartitionWorld, track: TrackId) -> None:
+    with world.own.transaction() as connection:
         connection.execute(
             "INSERT INTO removal_record (id, removed, arrived_at) VALUES (?, ?, ?)",
             (str(uuid.uuid4()), str(track), SEEDED_ARRIVAL),
         )
+
+
+def _hold_a_complete_sequence(batch: FoundedBatch) -> TrackId:
+    """Let the batch hold one more sequence with one animal, whose fields are all Final."""
+    sequence = SequenceId(uuid.uuid4())
+    track = add_animal(batch.world, sequence, (batch.kinds[0], batch.behaviours[0]))
+    with batch.world.own.transaction() as connection:
+        connection.execute(
+            "INSERT INTO batch_membership (id, rank, period, held, freed_because, sequence, batch,"
+            " freeing, arrived) SELECT ?, rank, period, 1, NULL, ?, batch, NULL, 1"
+            " FROM batch_membership WHERE batch = ?",
+            (str(uuid.uuid4()), str(sequence), str(batch.offer.batch)),
+        )
+    _close_votes(batch, track)
+    return track
+
+
+def _add_a_complete_animal(batch: FoundedBatch) -> None:
+    """Add a second animal to the sequence, which three other annotators answered alike."""
+    track = add_animal(batch.world, batch.sequence, (batch.kinds[0], batch.behaviours[0]))
+    _agree_on(batch, track, people=3)
+    _close_votes(batch, track)
 
 
 def _reassign_elsewhere(
@@ -192,7 +203,6 @@ def _reassign_elsewhere(
 _ANSWERED: Final = [
     pytest.param(_only_she_answered, id="only the person replaced answered"),
     pytest.param(_all_three_agreed, id="every field was Final"),
-    pytest.param(_the_batch_freed_the_sequence, id="the batch had freed the sequence"),
     pytest.param(_its_animal_was_removed, id="the one animal of the sequence was removed"),
     pytest.param(_another_animal_is_complete, id="another animal of the sequence is complete"),
     pytest.param(_a_field_was_not_created_yet, id="the creation of a field has not arrived"),
@@ -209,6 +219,17 @@ def test_a_person_takes_the_place_of_one_whose_answers_the_same_act_discards(
 
     # The discard leaves each field one person short, and she covers the sequence (UC-07 V1.1).
     assert take.body["covered_sequences"] == [str(batch.sequence)]
+
+
+def test_the_discard_of_answers_on_a_freed_sequence_leaves_the_person_named_nothing(
+    batch: FoundedBatch,
+) -> None:
+    replaced, *_ = answered_by_three(batch, "Animal", "Animal", "Animal", finish=False)
+
+    # The three completed the one sequence of the batch. The discard opens it again, and it stays
+    # free for a new partition (UC-07 V5.2, E6).
+    with pytest.raises(errors.PersonHasNothingLeftInBatch):
+        _reassign_elsewhere(batch, replaced)
 
 
 @pytest.mark.parametrize("order", list(itertools.permutations(range(3))))
@@ -236,35 +257,6 @@ def _in_repair(batch: FoundedBatch) -> None:
     facts = MediaFacts(batch.world)
     medium = facts.medium_of(batch.sequence)
     batch.world.arrive(facts.medium(medium, batch.sequence, FileState.UNREADABLE))
-
-
-def _moved_to_another_batch(batch: FoundedBatch) -> None:
-    moved_out = MembershipEnd.MOVED_OUT_BY_A_COORDINATOR
-    end_membership(batch.world, batch.offer.batch, batch.sequence, moved_out)
-    asked = (batch.kinds[0], batch.behaviours[0])
-    Scene(batch.world).annotation_batch(sequences=1, founded=asked, held=(batch.sequence,))
-    _hold_a_complete_sequence(batch)
-
-
-def _hold_a_complete_sequence(batch: FoundedBatch) -> TrackId:
-    """Let the batch hold one more sequence with one animal, whose fields are all Final."""
-    sequence = SequenceId(uuid.uuid4())
-    track = add_animal(batch.world, sequence, (batch.kinds[0], batch.behaviours[0]))
-    with batch.world.own.transaction() as connection:
-        connection.execute(
-            "INSERT INTO batch_membership (id, rank, period, held, freed_because, sequence, batch,"
-            " freeing, arrived) SELECT ?, rank, period, 1, NULL, ?, batch, NULL, 1"
-            " FROM batch_membership WHERE batch = ?",
-            (str(uuid.uuid4()), str(sequence), str(batch.offer.batch)),
-        )
-    _close_votes(batch, track)
-    return track
-
-
-def _its_animal_gave_way_to_another(batch: FoundedBatch) -> None:
-    """Remove the animal that the three answered, beside another one whose fields are Final."""
-    _add_a_complete_animal(batch)
-    _remove_animal(batch, batch.track)
 
 
 def _close_votes(batch: FoundedBatch, track: TrackId) -> None:
@@ -310,16 +302,6 @@ def _agree_on(batch: FoundedBatch, track: TrackId, *, people: int) -> None:
             _in_repair,
             id="a medium of its sequence does not open (D-301, UC-02 E1.2)",
         ),
-        pytest.param(
-            _all_three_agreed,
-            _moved_to_another_batch,
-            id="a coordinator moved its sequence to another batch (UC-06 V8)",
-        ),
-        pytest.param(
-            _all_three_agreed,
-            _its_animal_gave_way_to_another,
-            id="its animal was removed beside another whose fields are Final",
-        ),
     ],
 )
 def test_a_discard_opens_no_field_that_leaves_no_work_in_the_batch(
@@ -344,7 +326,7 @@ def _only_her_flag_keeps_the_type_open(batch: FoundedBatch) -> Voter:
     doubtful, *others = three_people(batch)
     batch.flag(doubtful, "Camina")
     _agree_on(batch, batch.track, people=1)
-    _agree(batch, others)
+    _agree(batch, others, holds=False)
     return doubtful
 
 
@@ -368,7 +350,7 @@ def test_a_sequence_that_lost_its_only_animal_is_work_for_the_person_named(
     doubtful = _only_her_flag_keeps_the_type_open(batch)
     track = _hold_a_complete_sequence(batch)
     _agree_on(batch, track, people=3)
-    _remove_animal(batch, track)
+    _remove_animal(batch.world, track)
 
     _, records = _reassign_elsewhere(batch, doubtful)
 
@@ -384,7 +366,7 @@ def test_a_discard_opens_no_field_that_stays_final_because_no_expert_is_on_hand(
         replaced, colleague, doubtful = three_people(batch)
         batch.flag(doubtful, "Camina")
         _agree_on(batch, batch.track, people=3)
-        _agree(batch, [replaced, colleague])
+        _agree(batch, [replaced, colleague], holds=False)
 
         # Four annotators still agree without her, which closes a flagged field while no expert
         # can answer it (D-273).
@@ -421,9 +403,12 @@ def test_a_discard_that_sends_a_sensitive_species_to_the_experts_opens_it_to_no_
     experts = FakeExperts()
     with PartitionWorld.open(tmp_path, experts=experts, counts_places=True) as world:
         scene = _ask_a_species(world, sensitive=True)
+        # Another animal keeps the sequence in the batch until its author removes it.
+        another = open_animal(scene)
         for voter in (scene.first, scene.annotator(), scene.annotator()):
             scene.answer(voter, count=None)
         scene.arrive_written()
+        _remove_animal(world, another)
         # The three close the species while no expert is on hand, and one joins later (D-273).
         experts.grant(Role.EXPERT, world.clock.now())
 
@@ -457,7 +442,11 @@ def test_a_sensitive_species_that_its_expert_answered_stays_open_to_annotators(
 
 
 def _four_annotators_and_an_expert_who_disagrees(scene: VoteScene) -> Voter:
-    """Let the species become Final for four annotators and an expert open it, and give the last."""
+    """Let the species become Final for four annotators and an expert open it, and give the last.
+
+    A scene keeps the sequence in its batch with another animal that is open until then, because a
+    batch frees a sequence once it is complete.
+    """
     named, other = scene.answers.values
     annotators = [scene.first, *(scene.annotator() for _ in range(3))]
     expert = scene.annotator(AssignmentKind.REVIEW)
@@ -485,7 +474,9 @@ def test_an_expert_who_opens_a_final_field_leaves_an_annotator_nothing_in_the_ba
 ) -> None:
     with PartitionWorld.open(tmp_path) as world:
         scene = _ask_a_species(world, sensitive=False)
+        another = open_animal(scene)
         _four_annotators_and_an_expert_who_disagrees(scene)
+        _remove_animal(world, another)
 
         # The species waits for another expert or specialist, so the batch asks no annotator
         # (D-943).
@@ -498,8 +489,8 @@ def test_an_open_animal_beside_one_that_an_expert_opened_is_work_for_an_annotato
 ) -> None:
     with PartitionWorld.open(tmp_path) as world:
         scene = _ask_a_species(world, sensitive=False)
-        _four_annotators_and_an_expert_who_disagrees(scene)
         open_animal(scene)
+        _four_annotators_and_an_expert_who_disagrees(scene)
 
         written = _name_a_newcomer(scene)
 
@@ -511,7 +502,9 @@ def test_a_discard_opens_no_field_to_an_annotator_that_an_expert_took_out_of_fin
 ) -> None:
     with PartitionWorld.open(tmp_path) as world:
         scene = _ask_a_species(world, sensitive=False)
+        another = open_animal(scene)
         replaced = _four_annotators_and_an_expert_who_disagrees(scene)
+        _remove_animal(world, another)
 
         # Three annotators still make the species Final before the expert opens it (D-943).
         with pytest.raises(errors.PersonHasNothingLeftInBatch):
