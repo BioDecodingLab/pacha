@@ -22,9 +22,12 @@ import { CalendarDay } from '../../text/calendar-day.ts';
 
 const CONTEXT: WordsContext = { now: NOW, nameOf: () => 'Tania Rosero' };
 
-/** A module of the core, whose strings the window matches word for word. */
+/**
+ * A module of the core, whose strings the window matches word for word. Each call names the whole
+ * path, by which `test_window_test_inputs.py` finds the modules whose change must run these tests.
+ */
 function core(module: string): string {
-  return readFileSync(resolve(process.cwd(), `../src/pacha/synchronisation/${module}`), 'utf8');
+  return readFileSync(resolve(process.cwd(), module), 'utf8');
 }
 
 function accessNotice(accesses: readonly object[], off: readonly string[] = []) {
@@ -231,9 +234,9 @@ describe('the kinds without words of their own', () => {
 
 describe('the strings that the window matches in the core', () => {
   it.each([
-    ['arrival_check.py', [...FALSE_SIGNATURE_REASONS]],
-    ['file_findings.py', [UNREGISTERED_KEY_REASON]],
-    ['act_check.py', Object.keys(KEPT_CAUSES)],
+    ['../src/pacha/synchronisation/arrival_check.py', [...FALSE_SIGNATURE_REASONS]],
+    ['../src/pacha/synchronisation/file_findings.py', [UNREGISTERED_KEY_REASON]],
+    ['../src/pacha/synchronisation/act_check.py', Object.keys(KEPT_CAUSES)],
   ])('matches what %s writes', (module, strings) => {
     const source = core(module);
 
@@ -244,7 +247,7 @@ describe('the strings that the window matches in the core', () => {
   });
 
   it('has words for every check that stops without a coordinator (UC-10 E28.1)', () => {
-    const source = core('coordinator_days.py');
+    const source = core('../src/pacha/synchronisation/coordinator_days.py');
     const enumeration = source
       .slice(source.indexOf('class StoppedCheck(StrEnum):'))
       .split('\n\n\n')[0];

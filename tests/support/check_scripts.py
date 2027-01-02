@@ -58,6 +58,21 @@ def functions_of(script: str) -> dict[str, str]:
     return {function["name"]: function["body"] for function in _FUNCTION.finditer(script)}
 
 
+def inputs_of(array: str) -> list[str]:
+    """Give the files and folders that an array of inputs of scripts/check.sh names.
+
+    Args:
+        array: The array's name, such as `WINDOW_TEST_INPUTS`.
+
+    Returns:
+        Each path as the script writes it, relative to the root of the repository.
+    """
+    script = CHECK_SCRIPT.read_text(encoding="utf-8")
+    found = re.search(rf"^{array}=\((?P<paths>[^()]*)\)$", script, re.MULTILINE)
+    assert found, f"scripts/check.sh holds no array {array}"
+    return found["paths"].split()
+
+
 def hook_settings() -> dict[str, dict[str, str]]:
     """Give the settings of each hook of .pre-commit-config.yaml, by the hook's id."""
     return settings_of_hooks(HOOKS_FILE.read_text(encoding="utf-8"))
