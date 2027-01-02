@@ -299,15 +299,23 @@ class FakeOneDrive(FakeStorageApi):
         above: The entries that a folder above gives to every folder.
         invited: The status with which Graph answers an invitation.
         revoked: The status with which Graph answers the request to take a person out of a link.
+        own_drive: The drive of the account that asks; another one than ``GRAPH_DRIVE`` for a
+            caller who does not own the folders. Graph promises no case for an identifier, so this
+            one and the folders' addresses differ in theirs.
+        asked_for_own_drive: How many times PACHA asked for that drive.
     """
 
     above: list[Entry] = field(default_factory=list)
     invited: int = 200
     revoked: int = 200
+    own_drive: str = GRAPH_DRIVE.upper()
+    asked_for_own_drive: int = 0
 
     def answer(self, url: str, params: Mapping[str, str]) -> ApiReply:
         """Answer a page of an item's «permissions», with the link of the next one."""
-        del params  # Graph's paging lies in the link alone.
+        if url == f"{GRAPH_API}me/drive":
+            self.asked_for_own_drive += 1
+            return ApiReply(200, _only(set(params["$select"].split(",")), _own(self.own_drive)))
         address, _, start = url.partition("?$skiptoken=")
         item, part = _item_of_graph(address)
         assert part == ["permissions"], url
@@ -361,6 +369,11 @@ class FakeOneDrive(FakeStorageApi):
         if any(entry["id"] == permission for entry in self.above):
             return _graph_refusal(403, "accessDenied")
         return _graph_refusal(404, "itemNotFound")
+
+
+def _own(drive: str) -> Entry:
+    """Describe the drive of the account that asks, as Graph's «me/drive» does."""
+    return {"id": drive, "driveType": "business", "name": "OneDrive"}
 
 
 def _graph_refusal(status: int, code: str) -> ApiReply:

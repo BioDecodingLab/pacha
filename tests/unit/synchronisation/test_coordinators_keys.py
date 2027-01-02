@@ -3,6 +3,9 @@
 Elin founded the invented organisation, and the tests let further computers and people arrive on
 Iris's laptop through the module's own subscriber. A key that locks by mistake would let its holder
 read a restricted answer, and a key left out would keep a coordinator from it (D-360).
+
+The last test asks which keys may sign the end of a role, which decides whether a file that this
+computer never applied stops the shares of the access check (D-190, D-896).
 """
 
 import datetime as dt
@@ -14,7 +17,7 @@ import pytest
 from pacha.shared_kernel.enumerations import Role
 from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.synchronisation.exchange_sources import NoExtraKeys
-from pacha.synchronisation.key_trust import TrustedKeys
+from pacha.synchronisation.key_trust import TrustedKeys, keys_that_may_end_roles
 from pacha.synchronisation.records import REGISTRATION_REJECTION, RegistrationRejectionBody
 from pacha.synchronisation.unsent_answers import coordinators_keys
 from tests.support.unsent_answers import ExpertsLaptop, Laptop, experts_laptop, someone
@@ -113,3 +116,29 @@ def test_a_coordinator_whose_role_ended_or_who_is_inactive_locks_nothing(
     laptop.clock.advance(dt.timedelta(days=2))
 
     assert set(_locking(laptop)) == {laptop.founder.key}
+
+
+def test_only_the_keys_of_present_and_former_coordinators_may_end_roles(
+    laptop: ExpertsLaptop,
+) -> None:
+    ferran, greta = Laptop(someone()), Laptop(someone())
+    laptop.admit(ferran, Role.COORDINATOR)
+    laptop.admit(greta, Role.COORDINATOR, until=laptop.clock.now() + dt.timedelta(days=1))
+    refused = Laptop(laptop.founder.person)
+    _refused(laptop, refused)
+    # Nobody's answer touches the founder's first key, where trust starts (D-954).
+    body = RegistrationRejectionBody(
+        person=laptop.founder.person,
+        computer_key=laptop.founder.key,
+        signed_by=ferran.key,
+        reason="another account wrote it",
+    )
+    laptop.arrive(REGISTRATION_REJECTION, body, by=ferran)
+    laptop.clock.advance(dt.timedelta(days=2))
+
+    # Iris's key is trusted too, and no act of an expert ends a role (D-190).
+    assert keys_that_may_end_roles(laptop.own, laptop.clock.now()) == {
+        laptop.founder.key: laptop.founder.person,
+        ferran.key: ferran.person,
+        greta.key: greta.person,
+    }

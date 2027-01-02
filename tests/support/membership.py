@@ -15,11 +15,14 @@ from pacha.shared_kernel.enumerations import PersonStatus, Role
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, RecordId
 from pacha.shared_kernel.records import Record
 from pacha.synchronisation import records
+from pacha.synchronisation.domain import SpareKey
 from tests.support.exchange_world import ORGANISATION, Computer
 from tests.support.records import signer_for_test
 
-# The spare key that the founding names; no test signs with it (D-1004).
-_SPARE: Final = signer_for_test()
+# The spare key that a founding names by default; no test signs with it (D-1004).
+_SPARE: Final = SpareKey.registered(
+    PersonId(uuid.uuid5(uuid.NAMESPACE_URL, "pacha-test-spare")), signer_for_test().public_key()
+)
 
 
 def person_of(name: str) -> PersonId:
@@ -53,11 +56,12 @@ def put(
     return record
 
 
-def found(computer: Computer) -> Record:
+def found(computer: Computer, *, spare: SpareKey = _SPARE) -> Record:
     """Found the organisation from a computer, whose author becomes its first coordinator.
 
     Args:
         computer: The founder's computer.
+        spare: The founder's spare key, for a test that signs with it.
 
     Returns:
         The founding record.
@@ -71,8 +75,8 @@ def found(computer: Computer) -> Record:
             "computer": str(uuid.uuid5(uuid.NAMESPACE_URL, computer.name)),
             "computer_key": computer.key,
             "computer_public_key": computer.signer.public_key().hex(),
-            "spare_key": _SPARE.key,
-            "spare_public_key": _SPARE.public_key().hex(),
+            "spare_key": spare.fingerprint,
+            "spare_public_key": spare.public_key.hex(),
             "join_code": False,
             "client": None,
         },

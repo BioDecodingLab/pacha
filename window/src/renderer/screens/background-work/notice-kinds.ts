@@ -33,6 +33,7 @@ import {
   roleEndedText,
   type AccessWords,
   type NoticeText,
+  type NotShared,
   silentCoordinatorsText,
   unregisteredKeyText,
 } from './texts.ts';
@@ -74,6 +75,8 @@ export interface WordsContext {
   readonly now: Date;
   /** The name of a person, or undefined while the core has not given it. */
   readonly nameOf: (person: string) => string | undefined;
+  /** Whether the organisation's folders sit on a network drive (D-812). */
+  readonly onDrive: boolean;
 }
 
 // UC-10 E15.1 names two causes, and the window matches the core's words for each. The arrival
@@ -216,7 +219,7 @@ function accessWords(access: unknown, context: WordsContext): AccessWords | unde
   const holder = textOf(keys['holder']);
   const name = holder === null ? null : nameOrSomeone(context, holder);
   const account = textOf(keys['account']);
-  const phrase = accessPhrase(folder, audience, name, account);
+  const phrase = accessPhrase(folder, audience, name, account, context.onDrive);
   // The core leaves out an account that may be a member's whose contact it could not read, so
   // that no notice holds her address (D-770). OneDrive may also give an account without its
   // address. An access of one account then names nobody.
@@ -261,6 +264,36 @@ function roleEnded(role: unknown): NoticeWords | undefined {
   };
 }
 
+// The core names each share that the storage refused by its folder and the person, and the words
+// name a person once with every folder that she lacks (UC-36 main-create.2). A share without a
+// folder is the shared drive's, which a coordinator joins as a member (D-878).
+function notSharedWords(shares: readonly unknown[], context: WordsContext): readonly NotShared[] {
+  const lacking = new Map<string, NotShared>();
+  for (const share of shares) {
+    if (typeof share !== 'object' || share === null) {
+      continue;
+    }
+    const keys = share as Readonly<Record<string, unknown>>;
+    const kind = textOf(keys['folder']);
+    const person = textOf(keys['person']);
+    if (person === null) {
+      continue;
+    }
+    const { name, folders, drive } = lacking.get(person) ?? {
+      name: nameOrSomeone(context, person),
+      folders: [],
+      drive: false,
+    };
+    lacking.set(
+      person,
+      kind === null
+        ? { name, folders, drive: true }
+        : { name, folders: [...folders, folderName(kind) ?? 'una carpeta'], drive },
+    );
+  }
+  return [...lacking.values()];
+}
+
 // An alert of the access check names accesses or folders (UC-10 E10).
 function folderAccess(notice: Notice, context: WordsContext): NoticeWords | undefined {
   const keys = readKeys(notice.text);
@@ -270,12 +303,13 @@ function folderAccess(notice: Notice, context: WordsContext): NoticeWords | unde
   const sharingOff = listOf(keys?.['sharing_turned_off']).flatMap((kind) =>
     typeof kind === 'string' ? (folderName(kind) ?? []) : [],
   );
-  if (accesses.length === 0 && sharingOff.length === 0) {
+  const notShared = notSharedWords(listOf(keys?.['not_shared']), context);
+  if (accesses.length === 0 && sharingOff.length === 0 && notShared.length === 0) {
     return roleEnded(keys?.['role']);
   }
   const grants = accesses.flatMap((access) => access.grant ?? []);
   return {
-    ...folderAccessText(accesses, sharingOff),
+    ...folderAccessText({ accesses, sharingOff, notShared, onDrive: context.onDrive }),
     ...(grants.length > 0 && { more: grants.join(' ') }),
     glyph: 'warning-circle',
     tone: 'error',
@@ -349,6 +383,7 @@ export function peopleNamedIn(notices: readonly Notice[]): readonly string[] {
   const asked = new Set<string>();
   const context: WordsContext = {
     now: new Date(0),
+    onDrive: false,
     nameOf: (person) => {
       asked.add(person);
       return undefined;

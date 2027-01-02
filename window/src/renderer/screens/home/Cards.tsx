@@ -237,7 +237,9 @@ export function NoticesCard({
   // Only a coordinator may read a person's name (D-190), and only of the notices that show.
   const coordinator = person.roles.includes('coordinator') ? person.person : undefined;
   const nameOf = usePeopleNames(coordinator, peopleNamedIn(shown));
-  const context: WordsContext = { now, nameOf };
+  // The card shows each notice's title alone, and no title names a link or the cloud, so the card
+  // never asks whether the folders sit on a network drive.
+  const context: WordsContext = { now, nameOf, onDrive: false };
   const count = unread?.length ?? 0;
   const counted = count === 0 || marked ? HOME.notices : HOME_PHRASES.unreadNotices(count);
   return (

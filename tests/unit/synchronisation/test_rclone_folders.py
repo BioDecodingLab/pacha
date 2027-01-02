@@ -114,6 +114,17 @@ def test_a_storage_that_does_not_let_a_program_set_it_gets_plain_folders(
     assert not control.copied_folders
 
 
+def test_plain_folders_of_a_web_storage_have_no_permissions_of_a_drive_to_close(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    control = _RecordingControl({"MetadataInfo": None})
+
+    RcloneStore(control, "pacha-onedrive:Org").make_folders("PACHA · G", ["a"])
+
+    # An attempt to close them fails, and the log tells each failure.
+    assert not caplog.records
+
+
 def test_a_description_in_a_form_rclone_does_not_document_raises() -> None:
     control = _RecordingControl({"MetadataInfo": {"System": {EDITORS_CAN_SHARE: "yes"}}})
 

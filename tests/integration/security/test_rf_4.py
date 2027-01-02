@@ -513,7 +513,27 @@ def test_editors_can_share_is_turned_off_on_each_folder(tmp_path: Path) -> None:
         assert alert == {
             "accesses": [],
             "sharing_turned_off": ["CoordinatorsFolder", "SharedFolder"],
+            "not_shared": [],
         }
+
+
+def test_an_organisation_founded_on_a_drive_opens_no_folder_to_the_drives_other_users(
+    tmp_path: Path,
+) -> None:
+    with playing(tmp_path, listings=NOTARY_LISTINGS) as computers:
+        greta = found_organisation(computers)
+        _open_the_third_folder(greta)
+        greta.synchronise()
+
+        # The check read each folder after the exchange that made it, and found nothing to remove
+        # (UC-10 E10.1, D-812).
+        notices = greta.call("list_notices", member=greta.person, filter=None)
+
+    organisation = organisation_folder(tmp_path)
+    made = [organisation, *(organisation / name for name in ("shared", "coordinators", "third"))]
+    assert not [folder for folder in made if folder.stat().st_mode & stat.S_IRWXO]
+    assert isinstance(notices, list)
+    assert NoticeKind.FOLDER_ACCESS not in {notice.kind for notice in notices}
 
 
 def test_a_network_drive_loses_its_permission_for_everyone_else(tmp_path: Path) -> None:

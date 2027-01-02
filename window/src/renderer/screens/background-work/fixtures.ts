@@ -396,6 +396,49 @@ export const KEPT = aKindNotice('406', 'RecordsKeptNotCounted', {
   cause: "its author's access had ended when it arrived",
 });
 
+/** UC-36 V11: a network drive kept the permission of its other users on the shared folder (D-812). */
+export const DRIVE_ACCESS = aKindNotice('440', 'FolderAccess', {
+  accesses: [
+    {
+      account: null,
+      audience: 'Anyone',
+      folder: 'SharedFolder',
+      holder: null,
+      granter: null,
+      granted_by: null,
+      granted_at: null,
+      removed: false,
+    },
+  ],
+  sharing_turned_off: [],
+  not_shared: [],
+});
+
+/** UC-36 main-create.2: the storage refused to share two folders with an expert. */
+export const NOT_SHARED = aKindNotice('441', 'FolderAccess', {
+  accesses: [],
+  sharing_turned_off: [],
+  not_shared: [
+    { folder: 'SharedFolder', person: BRUNO },
+    { folder: 'ThirdFolder', person: BRUNO },
+  ],
+});
+
+/** UC-36 main-create.2: a shared drive refused to take a new coordinator as a member (D-878). */
+export const NOT_IN_DRIVE = aKindNotice('442', 'FolderAccess', {
+  accesses: [],
+  sharing_turned_off: [],
+  not_shared: [{ folder: null, person: BRUNO }],
+});
+
+/** The storage client of an organisation on Google Drive, which one on a network drive lacks. */
+const CLIENT = {
+  storage: 'GoogleDrive',
+  client_id: 'bosque.apps.example',
+  secret_expiry: null,
+  audience: null,
+} as const;
+
 /**
  * UC-10 E10: the access check removed one access, which the storage says a member granted the
  * day before, and could not remove another, which an account granted on an unreported day.
@@ -477,6 +520,8 @@ export const REFUSED_ACTS: readonly RefusedAct[] = [
 export interface CoordinatorLists {
   readonly notices?: readonly Notice[];
   readonly refused?: readonly RefusedAct[];
+  /** Whether the organisation keeps its folders on a network drive, so it has no client (D-812). */
+  readonly onDrive?: boolean;
 }
 
 /**
@@ -489,8 +534,12 @@ export class CoordinatorCore extends FakeLocalApi {
   /**
    * @param lists - The notices and the refused acts; none when left out.
    */
-  constructor({ notices = [], refused = [] }: CoordinatorLists = {}) {
+  constructor({ notices = [], refused = [], onDrive = false }: CoordinatorLists = {}) {
     super();
+    this.answer('/synchronisation/get_storage_client', {
+      outcome: 'done',
+      answer: onDrive ? null : CLIENT,
+    });
     this.answer(SIGNED_IN_PATH, signedIn(NORA));
     this.answer('/desktop_shell/list_notices', { outcome: 'done', answer: [...notices] });
     this.answer('/synchronisation/list_refused_acts', { outcome: 'done', answer: [...refused] });

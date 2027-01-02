@@ -13,7 +13,7 @@ import pytest
 
 from pacha.shared_kernel.dtos import OrganisationFound
 from pacha.shared_kernel.enumerations import FolderKind
-from pacha.synchronisation.access_check import AccessAlert, AccessCheck
+from pacha.synchronisation.access_check import AccessAlert, AccessCheck, Completeness
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER
 from pacha.synchronisation.exchange_sources import FolderList, ThisComputersWaiting
 from pacha.synchronisation.records import RecordMaker
@@ -129,4 +129,4 @@ def check_access(world: SignUpWorld) -> None:
         alert=alert,
         waiting=ThisComputersWaiting(office.own, office.outbox, FolderList((SHARED,))),
     )
-    check.run(world.people[CELIA], knows_every_contact=True)
+    check.run(world.people[CELIA], Completeness(contacts=True, files=True, unapplied=frozenset()))

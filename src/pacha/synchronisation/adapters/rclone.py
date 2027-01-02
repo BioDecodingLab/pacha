@@ -16,7 +16,7 @@ import functools
 import hmac
 import tempfile
 import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from json import dumps, loads
 from pathlib import Path
@@ -50,7 +50,7 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.values import SentFile
 from pacha.synchronisation.adapters.clock import MonotonicStopwatch
 from pacha.synchronisation.adapters.first_download import FirstDownload, RclonePace
-from pacha.synchronisation.adapters.folder_access import DrivePermissions
+from pacha.synchronisation.adapters.folder_access import DrivePermissions, is_missing
 from pacha.synchronisation.adapters.folder_lookup import (
     drive_folder_reading,
     folder_in_place,
@@ -611,6 +611,11 @@ class RcloneStore(CloudStore):
         each folder that it creates (D-357). Any other storage receives plain folders. The call
         is a copy and never a sync, so a folder that exists keeps everything in it.
 
+        On a network drive of Linux or macOS, PACHA also closes each folder that it makes here,
+        the parent included, to the drive's other users. A folder that stood before keeps its
+        permissions, which the office may have set. Windows keeps an access list in their place,
+        which waits for a later task (D-812).
+
         Args:
             parent: The path of the folder that holds the new ones, from the store's root; it is
                 created too.
@@ -620,8 +625,12 @@ class RcloneStore(CloudStore):
             CloudStoreError: When the store did not answer or refused.
         """
         if not self._allows_the_setting():
-            for name in names:
-                self.make_folder(f"{parent}/{name}")
+            folders = [parent, *(f"{parent}/{name}" for name in names)]
+            new = self._missing_on_a_drive(folders)
+            for folder in folders[1:]:
+                self.make_folder(folder)
+            for path in new:
+                DrivePermissions().close_new_folder(path)
             return
         with tempfile.TemporaryDirectory() as source:
             for name in names:
@@ -635,6 +644,17 @@ class RcloneStore(CloudStore):
                     "_config": {"Metadata": True, "MetadataSet": {_EDITORS_CAN_SHARE: "false"}},
                 },
             )
+
+    def _missing_on_a_drive(self, folders: Iterable[str]) -> list[str]:
+        """List the folders that a drive of Linux or macOS lacks, by their paths in the store.
+
+        rclone serves such a drive from a folder of this computer, whose name starts with a slash.
+        The name of a web storage's remote and the root of a Windows drive start with none.
+        """
+        if not self._remote.startswith("/"):
+            return []
+        paths = (self._remote_path(folder).removeprefix("/") for folder in folders)
+        return [path for path in paths if is_missing(path)]
 
     def _allows_the_setting(self) -> bool:
         reply = self._control.call("operations/fsinfo", {"fs": self._remote})
@@ -1231,7 +1251,7 @@ class RcloneStorageProvider(StorageProviderPort):
         """Share a folder of a web storage with an account; share nothing on a network drive.
 
         Every computer reaches a network drive with the office's network account, so no account of
-        a person opens its folders (D-812).
+        a person opens its folders (D-812). On OneDrive, the folder's owner alone shares it.
 
         Raises:
             CloudStoreRefusedError: When the storage refuses to share the folder.

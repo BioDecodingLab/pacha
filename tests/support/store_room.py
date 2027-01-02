@@ -16,9 +16,11 @@ from pacha.shared_kernel.enumerations import NoticeKind, Role, RoleGrantState, S
 from pacha.shared_kernel.files import Module, OwnFile, own_file_path, to_column
 from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId
 from pacha.shared_kernel.own_lock import open_file
+from pacha.shared_kernel.records import new_record_id
 from pacha.shared_kernel.views import OwnerFile, StoreRoomView
 from pacha.synchronisation.room_ports import Room
 from pacha.synchronisation.store_room import RoomPolicy
+from tests.support.clock import START
 from tests.support.role_grants import grant_row
 
 ROOMY: Final = Room(free=10**12, total=10**13)
@@ -120,18 +122,24 @@ def make_coordinator(own: OwnFile, person: PersonId) -> None:
 
 def grant_role(
     own: OwnFile, person: PersonId, role: Role, state: RoleGrantState = RoleGrantState.GRANTED
-) -> None:
-    """Grant the person a role in Synchronisation's file, as a counted grant does.
+) -> uuid.UUID:
+    """Grant the person a role in Synchronisation's file, without the record that gave it.
 
     Args:
         own: The computer's Synchronisation file.
         person: The person who holds the grant.
         role: The role it gives.
         state: The grant's state at the fake clock's start, such as Withdrawn.
+
+    Returns:
+        The identifier of the grant, which its record would have too.
     """
-    row = {"id": str(uuid.uuid4()), **grant_row(person, role, state)}
+    # A record of this identifier may follow, and the module reads none but a UUID version 7.
+    grant = new_record_id(START)
+    row = {"id": str(grant), **grant_row(person, role, state)}
     names = ", ".join(f'"{name}"' for name in row)
     marks = ", ".join("?" * len(row))
     sql = f"INSERT INTO role_grant ({names}) VALUES ({marks})"  # noqa: S608  # The test names them.
     with own.transaction() as connection:
         connection.execute(sql, tuple(to_column(value) for value in row.values()))
+    return grant

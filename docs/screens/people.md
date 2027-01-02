@@ -40,6 +40,8 @@ A refused act shows the reason in words, and E6 names the coordinator who must a
 
 No record carries a full name ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)), so a computer learns the full name that another computer typed from the person's file, at its next exchange. Until then, the screen names her by her display name, which it reads with `get_person`. A person with neither name reads «Persona sin nombre», or «Persona anonimizada» once she is inactive.
 
+PACHA itself shares the folders of an invited person, and the window asks the coordinator for no sharing. The access check of the coordinator's next exchange [shares each folder that the person's roles open](../design/synchronisation-and-membership.md#the-check-shares-each-folder-that-a-members-roles-open), once the act of the role counts ([D-896](../decisions.md#phase-2-requirements-september-to-november-2026)). Where the storage refuses, [the notice of the access check](background-work-and-notices.md) names the folder and the person, and the coordinator shares the folder there herself.
+
 On a network drive, a person who signed up waits in the list with «Espera un rol» as soon as a coordinator's exchange brings her file. The coordinator then gives her a role or deletes her, as with any other person ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026), [the sign-ups that wait](../design/synchronisation-and-membership.md#how-a-new-computer-key-comes-to-be-trusted)).
 
 ## The invitation and the specialty

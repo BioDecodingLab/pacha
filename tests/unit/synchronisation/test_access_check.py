@@ -460,11 +460,9 @@ def test_a_members_contact_matches_her_account_without_case(tmp_path: Path) -> N
         assert not scene.notices.told
 
 
-def test_a_member_whose_roles_all_ended_is_reported_on_the_shared_folder_and_leaves_the_third(
-    tmp_path: Path,
-) -> None:
+def test_a_member_whose_roles_all_ended_leaves_every_folder(tmp_path: Path) -> None:
     # Olga's expert grant was withdrawn, so she holds no folder, and she awaits no role either,
-    # since a coordinator once granted her one (UC-36 V2, UC-10 E10.2).
+    # since a coordinator once granted her one (UC-36 main-update.2 and V2, D-278).
     with access_scene(tmp_path) as scene:
         olga = member(scene.greta.own, _OLGA)
         grant_role(scene.greta.own, olga, Role.EXPERT, RoleGrantState.WITHDRAWN)
@@ -473,10 +471,9 @@ def test_a_member_whose_roles_all_ended_is_reported_on_the_shared_folder_and_lea
 
         scene.synchronise()
 
-        assert _accounts(scene, "shared") == {GRETA, _OLGA}
-        assert _accounts(scene, "third") == {GRETA}
+        assert _accounts(scene, "shared") == _accounts(scene, "third") == {GRETA}
         assert sorted((each["folder"], each["removed"]) for each in _accesses(scene)) == [
-            ("SharedFolder", False),
+            ("SharedFolder", True),
             ("ThirdFolder", True),
         ]
 

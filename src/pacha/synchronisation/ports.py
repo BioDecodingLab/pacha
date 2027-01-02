@@ -1167,8 +1167,10 @@ class StorageProviderPort(Protocol):
     def share_folder(self, folder: str, account: StorageAccountId) -> bool:
         """Share a folder with one account, which may then add and change files in it.
 
-        UC-36 main-create.2 asks for it. The design draws no message for it, and task S-SHARE-GRANT
-        calls it for each folder that a member's roles open.
+        UC-36 main-create.2 asks for it. The design draws no message for it. The access check calls
+        it for each folder that a member's roles open and that she lacks (``folder_shares``).
+
+        Steps that call it: synchronise, at the end of each exchange.
 
         Args:
             folder: The folder's path from the store's root.
@@ -1176,8 +1178,9 @@ class StorageProviderPort(Protocol):
                 (D-933).
 
         Returns:
-            True once the account can add and change files; False on a network drive, where PACHA
-            shares nothing (D-812).
+            True once the account can add and change files; False where this computer shares
+            nothing: on a network drive (D-812), and on OneDrive unless its account owns the
+            folder, since Graph lists the folder's accesses to the owner alone.
 
         Raises:
             CloudStoreRefusedError: When the storage refuses to share the folder, so a coordinator
@@ -1189,7 +1192,9 @@ class StorageProviderPort(Protocol):
         """Make a coordinator's account a manager of the shared drive that holds a folder.
 
         A member of the drive opens every folder in it, so nobody but a coordinator becomes one
-        (D-878). ``remove_from_drive`` undoes it. Task S-SHARE-GRANT calls it.
+        (D-878). ``remove_from_drive`` undoes it.
+
+        Steps that call it: synchronise, at the end of each exchange (``folder_shares``).
 
         Args:
             folder: The folder's path from the store's root.

@@ -22,19 +22,20 @@ from pacha.shared_kernel.identifiers import PersonId, StorageAccountId
 from pacha.shared_kernel.records import Verdict
 from pacha.synchronisation.records import PERSON, PERSON_REMOVAL
 
-# The people deleted by a removal that counts, and the inactive ones whose latest counted status
-# says so. A person's row changes as soon as a coordinator's computer writes the act, so the row
-# alone would withdraw a folder on an act that may still be refused (D-370). The latest status by
-# arrival decides, in the order that every computer shares (D-694, D-1091). An act that arrived too
-# late takes the arrival of the decision that counted it, which ``late_count`` holds
-# (``late_counts``, CE-7).
-_ENDED_PEOPLE: Final = """\
+# The people deleted by a removal that counts.
+_DELETED_PEOPLE: Final = """\
 SELECT "id" FROM "person_removal" WHERE EXISTS (
   SELECT 1 FROM "record"
   WHERE "verdict" = :counts AND "type" = :removal
     AND json_extract("body", '$.person') = "person_removal"."id")
-UNION
-SELECT "id" FROM "person" WHERE "status" = :inactive AND (
+"""
+# The people whose latest counted status says inactive, each with the status of her row. A person's
+# row changes as soon as a coordinator's computer writes the act, so the row alone would change who
+# opens a folder on an act that may still be refused (D-370). The latest status by arrival decides,
+# in the order that every computer shares (D-694, D-1091). An act that arrived too late takes the
+# arrival of the decision that counted it, which ``late_count`` holds (``late_counts``, CE-7).
+_INACTIVE_BY_ARRIVAL: Final = """\
+SELECT "id", "status" FROM "person" WHERE (
   SELECT json_extract("body", '$.status')
   FROM "record" LEFT JOIN "late_count" ON "late_count"."id" = "record"."id"
   WHERE "verdict" = :counts AND "type" = :person
@@ -60,17 +61,39 @@ class EndedAccess:
         self._connection = connection
 
     def people(self) -> frozenset[PersonId]:
-        """Give each person whose removal or inactive status arrived and counts."""
+        """Give each person whose removal or inactive status arrived and counts.
+
+        A coordinator who sets her active again changes her row at once, so she leaves these
+        people before that act counts, and no check withdraws her folders meanwhile.
+        """
+        deleted = self._connection.execute(
+            _DELETED_PEOPLE, {"counts": Verdict.COUNTS.value, "removal": PERSON_REMOVAL}
+        )
+        inactive = (
+            who
+            for who, status in self._rows_inactive_by_arrival().items()
+            if status is PersonStatus.INACTIVE
+        )
+        return frozenset([*(_person(column) for (column,) in deleted), *inactive])
+
+    def inactive_by_arrival(self) -> frozenset[PersonId]:
+        """Give each person whose latest status that counts is inactive, whatever her row says.
+
+        Until the act that sets her active again counts, nobody shares a folder with her (D-896).
+        """
+        return frozenset(self._rows_inactive_by_arrival())
+
+    def _rows_inactive_by_arrival(self) -> dict[PersonId, PersonStatus]:
+        """Give the status in the row of each person whose latest counted status is inactive."""
         rows = self._connection.execute(
-            _ENDED_PEOPLE,
+            _INACTIVE_BY_ARRIVAL,
             {
                 "counts": Verdict.COUNTS.value,
-                "removal": PERSON_REMOVAL,
                 "person": PERSON,
                 "inactive": PersonStatus.INACTIVE.value,
             },
         )
-        return frozenset(PersonId(uuid.UUID(person)) for (person,) in rows)
+        return {_person(column): PersonStatus(status) for column, status in rows}
 
     def keep_account(self, person: PersonId) -> None:
         """Keep the person's contact, just before the act that erases it from her row.
@@ -89,7 +112,7 @@ class EndedAccess:
     def kept_accounts(self) -> dict[PersonId, StorageAccountId]:
         """Give the storage account of each person whose contact an act erased here."""
         rows = self._connection.execute('SELECT "person", "account" FROM "access_to_withdraw"')
-        return {PersonId(uuid.UUID(person)): StorageAccountId(account) for person, account in rows}
+        return {_person(person): StorageAccountId(account) for person, account in rows}
 
     def forget_accounts(self, people: Collection[PersonId]) -> None:
         """Erase the kept account of each person, once no access of hers is left to withdraw.
@@ -101,3 +124,8 @@ class EndedAccess:
             'DELETE FROM "access_to_withdraw" WHERE "person" = ?',
             [(to_column(person),) for person in people],
         )
+
+
+def _person(column: str) -> PersonId:
+    """Read a person's identifier from its column."""
+    return PersonId(uuid.UUID(column))

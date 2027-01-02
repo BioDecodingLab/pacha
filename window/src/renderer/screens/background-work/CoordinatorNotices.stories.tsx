@@ -11,6 +11,9 @@ import { RouteTable, ScreenGroup } from '../../shell/routes.tsx';
 import { BackgroundWorkTools, NOTICES_SCREEN } from './BackgroundWorkTools.tsx';
 import {
   ACCESS,
+  DRIVE_ACCESS,
+  NOT_IN_DRIVE,
+  NOT_SHARED,
   ADDED,
   aKindNotice,
   AWAITING_ROLE,
@@ -141,6 +144,36 @@ export const AccessReview: Story = {
     );
     const dialog = within(await within(document.body).findByRole('dialog'));
     await expect(await dialog.findByText(/Bruno Salas/u)).toBeVisible();
+  },
+};
+
+/** UC-10 E10 on a network drive, whose words name its permissions (D-812). */
+export const AccessOnADrive: Story = {
+  args: { notices: [DRIVE_ACCESS], onDrive: true },
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByText(/quítalo en los permisos de la unidad/u),
+    ).toBeVisible();
+  },
+};
+
+/** UC-36 main-create.2: the folders that the coordinator shares in the storage herself. */
+export const FoldersNotShared: Story = {
+  args: { notices: [NOT_SHARED] },
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByText(/No pudo compartir .* con Bruno Salas/u),
+    ).toBeVisible();
+  },
+};
+
+/** UC-36 main-create.2 on a shared drive, whose members the coordinators are (D-878). */
+export const NewCoordinatorNotInDrive: Story = {
+  args: { notices: [NOT_IN_DRIVE] },
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByText(/No pudo agregar a Bruno Salas a la unidad/u),
+    ).toBeVisible();
   },
 };
 

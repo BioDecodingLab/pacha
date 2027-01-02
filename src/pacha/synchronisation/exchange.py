@@ -47,11 +47,13 @@ found and sends the removal at once, as an urgent act (UC-10 E22.1, D-970). At i
 E16, E21, E22), and ``WaitingKeyNotices`` of each new computer key that waits for a countersignature
 (UC-10 E12.3, UC-44 V4.1). ``PersonFileReading`` then reads the person files that changed, since no
 record carries a full name or a contact (D-770). On a coordinator's computer, ``AccessCheck``
-follows: it reads who can open each folder, removes what the rule removes and alerts every
-coordinator (UC-10 E10). While this computer may lack a contact, the check removes no account that
-it cannot name, because that account may be a coordinator's. A coordinator's computer also witnesses
-each received file that waits for its stamps while no notary answers, and tells its coordinator of
-the files still without their two stamps a day after it first saw them (``witnesses``, UC-10 E11,
+follows: it reads who can open each folder, removes what the rule removes, shares what a member
+lacks and alerts every coordinator (UC-10 E10, UC-36 main-create.2). While this computer may lack a
+contact, the check removes no account that it cannot name, because that account may be a
+coordinator's. While this computer lacks a coordinator's file, the check shares nothing, because
+that file may end a role (``unapplied_files``). A coordinator's computer also witnesses each
+received file that waits for its stamps while no notary answers, and tells its coordinator of the
+files still without their two stamps a day after it first saw them (``witnesses``, UC-10 E11,
 D-908). Last, a coordinator's computer hears of each weekly bundle that no longer matches its record
 (``bundles``, UC-10 E25). The service then packs every past week not yet bundled, once ``packs_for``
 allows it (UC-10 V4, D-596).
@@ -77,7 +79,7 @@ from pacha.shared_kernel.records import Record
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.shared_kernel.values import SentFile
 from pacha.shared_kernel.work import BackgroundWork, TaskProgress
-from pacha.synchronisation.access_check import AccessCheck
+from pacha.synchronisation.access_check import AccessCheck, Completeness
 from pacha.synchronisation.answer_moves import AnswerMover
 from pacha.synchronisation.arrival_check import FormatReaders
 from pacha.synchronisation.blankings import Blankings
@@ -119,6 +121,7 @@ from pacha.synchronisation.shared_folder_watch import (
     SharedFolderWatch,
 )
 from pacha.synchronisation.store_silence import StoreSilence, is_silence
+from pacha.synchronisation.unapplied_files import keys_with_unapplied_files
 from pacha.synchronisation.unsent_acts import UnsentActs
 from pacha.synchronisation.waiting_keys import SignUpsToConfirm, WaitingKeyNotices
 from pacha.synchronisation.witnesses import Witnessing
@@ -128,14 +131,15 @@ _LOG: Final = logging.getLogger(__name__)
 
 
 @dataclass
-class _Tally:
+class _Tally:  # pylint: disable=too-many-instance-attributes  # Each step notes what a later one reads.
     """What an exchange did so far, which a failure halfway leaves as it stood.
 
     ``held_back`` names the records that the last send left in the outbox (``AnswerMover``), and
     ``blanked`` counts the records that lost their body before the modules ran (``Blankings``).
     ``removals`` counts the removal records that the repair signed and that the exchange still has
     to send (``StoreRepair``). ``silent`` tells whether the store stopped answering
-    (``StoreSilence``).
+    (``StoreSilence``). ``unapplied`` holds the start of each key of which the store showed a file
+    that this computer never applied (``keys_with_unapplied_files``).
     """
 
     sent_files: int = 0
@@ -145,6 +149,7 @@ class _Tally:
     blanked: int = 0
     removals: int = 0
     silent: bool = False
+    unapplied: frozenset[str] = frozenset()
 
     def add(self, sent: Sent) -> None:
         """Count the record files that reached the store, with their records."""
@@ -385,13 +390,18 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # them decides whether this computer's person may remove a copy (D-190). It runs even
         # after the store refused a write, because the copy must leave at once (D-970).
         outcome, reason = self._remove_copies(member, started, tally, (outcome, reason))
+        # The room turns a completed exchange into a full one while only the reserve is left. That
+        # exchange applied every file all the same, so the answer comes first (UC-10 E3.1).
+        holds_every_file = self._holds_every_file(outcome)
         if self._room is not None:
             self._room.settle(outcome, member)
             outcome, reason = self._room.ended(outcome, reason)
         self._tell_what_it_found(member, outcome)
         # The check follows the records too, for the same reason, and it runs after a failed
         # exchange as well, since an extra access must leave at once (D-877).
-        self._read_people_then_check_access(member)
+        self._read_people_then_check_access(
+            member, tally.unapplied, holds_every_file=holds_every_file
+        )
         outcome, reason = self._watch_bundles(member, tally, (outcome, reason))
         self._tell(member, progress, begun, tally, (outcome, reason))
 
@@ -415,12 +425,17 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         if self._blankings is not None:
             tally.blanked += self._blankings.apply(member)
 
-    def _read_people_then_check_access(self, member: PersonId) -> None:
+    def _read_people_then_check_access(
+        self, member: PersonId, unapplied: frozenset[str], *, holds_every_file: bool
+    ) -> None:
         """Read the changed person files, and on a coordinator's computer check who has access."""
         # The files come first, since they name the member behind each storage account (D-933).
         knows_every_contact = self._read_person_files()
         if self._access is not None:
-            self._access.run(member, knows_every_contact=knows_every_contact)
+            holds = Completeness(
+                contacts=knows_every_contact, files=holds_every_file, unapplied=unapplied
+            )
+            self._access.run(member, holds)
 
     def _read_person_files(self) -> bool:
         """Read the person files that changed, and say whether this computer knows every contact.
@@ -591,9 +606,9 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         """Tell whether this computer applied every file that its last exchange found in the store.
 
         Only a completed exchange is sure to have received them all. It still leaves unread a file
-        of a newer format, which may hold another coordinator's restriction of a field, so such a
-        file counts as missing until the update reads it (UC-10 E6, QA-0). A file that waits for
-        the act that took a record's body may hold such a restriction too.
+        of a newer format, which may hold another coordinator's restriction of a field or her
+        removal of a role, so such a file counts as missing until the update reads it (UC-10 E6,
+        QA-0). A file that waits for the act that took a record's body may hold either too.
         """
         unapplied = (FileState.LEFT_UNREAD, FileState.WAITING_FOR_ACT)
         return last_ended is ExchangeOutcome.COMPLETED and not any(
@@ -629,6 +644,10 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
     def _mend(self, member: PersonId, received: Received, tally: _Tally) -> frozenset[str]:
         """Blank what the counted acts name, then repair the store's record files.
 
+        The step last notes the keys of which the store shows a file that this computer never
+        applied. A misplaced copy still has its row here, and it loses the row once the exchange
+        removes it.
+
         Returns:
             The changed paths that the next repair reads again.
         """
@@ -658,6 +677,7 @@ class Exchange:  # pylint: disable=too-many-instance-attributes  # The exchange 
         # so a text that it brings back leaves before the modules hear the file (UC-10 E17.3).
         if judged.files:
             self._blank_before_modules(member, tally)
+        tally.unapplied = keys_with_unapplied_files(self._store, received.listed.keys())
         return repaired.still_altered
 
     def _blank(

@@ -20,7 +20,7 @@ import {
 } from './texts.ts';
 import { CalendarDay } from '../../text/calendar-day.ts';
 
-const CONTEXT: WordsContext = { now: NOW, nameOf: () => 'Tania Rosero' };
+const CONTEXT: WordsContext = { now: NOW, nameOf: () => 'Tania Rosero', onDrive: false };
 
 /** A module of the core, whose strings the window matches word for word. */
 function core(module: string): string {
@@ -103,6 +103,65 @@ describe('the words of the access check (UC-10 E10)', () => {
     expect(words?.detail).not.toContain('No pudo quitar');
   });
 
+  it('speaks of permissions on a network drive, which has no link and no cloud (D-812)', () => {
+    const everyone = { folder: 'SharedFolder', audience: 'Anyone', holder: null, account: null };
+
+    const words = noticeWords(accessNotice([{ ...everyone, removed: false }]), {
+      ...CONTEXT,
+      onDrive: true,
+    });
+
+    expect(words?.detail).toBe(
+      'No pudo quitar el permiso de la carpeta compartida para los demás usuarios de la unidad. Lo que no puede quitar, quítalo en los permisos de la unidad: el aviso se repite.',
+    );
+  });
+
+  it('asks her to share each folder that the storage refused, and names each person once', () => {
+    const names: Readonly<Record<string, string>> = { b: 'Bruno Salas', t: 'Tania Rosero' };
+    const refused = {
+      accesses: [],
+      sharing_turned_off: ['SharedFolder'],
+      not_shared: [
+        { folder: 'SharedFolder', person: 'b' },
+        { folder: 'ThirdFolder', person: 'b' },
+        { folder: 'SharedFolder', person: 't' },
+      ],
+    };
+
+    const words = noticeWords(aKindNotice('450', 'FolderAccess', refused), {
+      ...CONTEXT,
+      nameOf: (person) => names[person],
+    });
+
+    expect(words?.title).toBe('PACHA no pudo compartir una carpeta');
+    expect(words?.detail).toBe(
+      'Apagó «los editores pueden compartir» en la carpeta compartida. No pudo compartir la carpeta compartida y la tercera carpeta con Bruno Salas. No pudo compartir la carpeta compartida con Tania Rosero. Lo que no pudo compartir, compártelo en la nube: el aviso se repite.',
+    );
+  });
+
+  it('asks her to add a new coordinator to the shared drive, and names no folder (D-878)', () => {
+    const refused = { accesses: [], not_shared: [{ folder: null, person: 'b' }] };
+
+    const words = noticeWords(aKindNotice('450', 'FolderAccess', refused), CONTEXT);
+
+    expect(words?.detail).toBe(
+      'No pudo agregar a Tania Rosero a la unidad compartida con el acceso «Administrador». Lo que no pudo hacer, hazlo en la nube: el aviso se repite.',
+    );
+  });
+
+  it('keeps an open access first in the title when a folder is not shared either', () => {
+    const both = {
+      accesses: [access],
+      sharing_turned_off: [],
+      not_shared: [{ folder: 'SharedFolder', person: 'b' }],
+    };
+
+    const words = noticeWords(aKindNotice('450', 'FolderAccess', both), CONTEXT);
+
+    expect(words?.title).toBe('Alguien que no debería puede abrir una carpeta');
+    expect(words?.detail).toContain('No pudo compartir la carpeta compartida con Tania Rosero.');
+  });
+
   it('claims no removed access when it only turned a setting off', () => {
     const words = noticeWords(accessNotice([], ['SharedFolder']), CONTEXT);
 
@@ -154,7 +213,7 @@ describe('who granted an access and when (UC-10 E10.1)', () => {
   });
 
   it('names a group that has no address', () => {
-    expect(accessPhrase('SharedFolder', 'Group', null, null)).toBe(
+    expect(accessPhrase('SharedFolder', 'Group', null, null, false)).toBe(
       'el acceso de un grupo a la carpeta compartida',
     );
   });

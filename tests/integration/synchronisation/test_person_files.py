@@ -380,8 +380,9 @@ def test_one_missing_contact_among_several_leaves_every_unknown_account(
 
     team.run(team.beatriz, team.greta)
 
-    # The computer reads Mía's file first and Félix's last.
-    assert team.accounts() == [_STRANGER]
+    # The computer reads Mía's file first and Félix's last. The check also shares the folder with
+    # the one of the two coordinators whose contact it knows.
+    assert _STRANGER in team.accounts()
 
 
 @pytest.mark.parametrize("spoilt", ["damaged", "refused"])
@@ -675,7 +676,8 @@ def test_no_name_and_no_contact_reaches_a_log_a_notice_or_a_record(
     assert f"{_CONTACT_FILE} does not read" in caplog.text
     told = [str(notice) for notice in recorded.notices.told.items()]
     record = _record_files(recorded, FOLDER_ACCESS_REMOVAL)
-    assert [each["holder"] for each in recorded.alerts()[0]["accesses"]] == [str(_FELIX)]
+    # An earlier check shared with him each folder that his role opened, and this one removes all.
+    assert {each["holder"] for each in recorded.alerts()[0]["accesses"]} == {str(_FELIX)}
     assert str(_FELIX) in record
     for text in (caplog.text, *told, _record_files(recorded)):
         assert _NAME not in text

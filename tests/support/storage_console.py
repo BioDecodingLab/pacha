@@ -99,6 +99,10 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
         unread: The folders, by path, on whose accesses the storage falls silent.
         silent_on: The accesses, by the storage's identifier, the folders, by path, and the
             accounts on whose removal or setting the storage falls silent.
+        not_shared: The folders, by path, and the accounts that the storage refuses to share.
+        gone_for: The accounts for whom the storage no longer finds the folder to share.
+        shares: Each folder that PACHA asked to share, by path, with the account, in order; an
+            account that PACHA asked to add to the shared drive comes with «drive».
         listed: When PACHA asked for the folders shared with an account, one entry for each time.
         to_receive: What a first exchange would download, with the time it would take.
     """
@@ -133,6 +137,9 @@ class ConsoleScript:  # pylint: disable=too-many-instance-attributes  # One fiel
     read: list[str] = field(default_factory=list)
     unread: set[str] = field(default_factory=set)
     silent_on: set[str] = field(default_factory=set)
+    not_shared: set[str] = field(default_factory=set)
+    gone_for: set[StorageAccountId] = field(default_factory=set)
+    shares: list[tuple[str, StorageAccountId]] = field(default_factory=list)
     listed: list[ListingOccasion] = field(default_factory=list)
     to_receive: tuple[DiskSpace, dt.timedelta] = (
         DiskSpace(amount=1.4, unit=StorageUnit.GIGABYTE),
@@ -344,6 +351,41 @@ class ScriptedStorage(RcloneStorageProvider):
             return False
         self.script.editors_can_share.remove(folder)
         return True
+
+    def share_folder(self, folder: str, account: StorageAccountId) -> bool:
+        """Open the folder to the account in the script, unless the script refuses or is silent."""
+        self._ask_to_share(folder, folder, account)
+        self.script.accesses.setdefault(folder, []).append(
+            FolderAccess(
+                access=FolderAccessId(f"shared-{account}"),
+                audience=Audience.ACCOUNT,
+                account=account,
+            )
+        )
+        return True
+
+    def add_drive_member(self, folder: str, account: StorageAccountId) -> bool:
+        """Add the account to the script's shared drive; False when it holds no member."""
+        del folder
+        if not self.script.drive_members:
+            return False
+        self._ask_to_share("drive", str(account), account)
+        self.script.drive_members.add(account)
+        return True
+
+    def _ask_to_share(self, place: str, name: str, account: StorageAccountId) -> None:
+        """Note one request to share, and answer as the script says for the name or account."""
+        self._reach_storage()
+        self.script.shares.append((place, account))
+        if self.script.silent_on & {name, account}:
+            message = "the storage service stopped answering"
+            raise CloudStoreUnreachableError(message)
+        if self.script.not_shared & {name, account}:
+            message = f"the storage refuses to share {place}"
+            raise CloudStoreRefusedError(message)
+        if account in self.script.gone_for:
+            message = f"the storage finds no folder to share for {place}"
+            raise StoredFileMissingError(message)
 
     def size_to_receive(self, member: PersonId) -> DiskSpace:
         """Give the volume that the script holds for a first exchange."""
