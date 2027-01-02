@@ -90,7 +90,7 @@ class RunPlanViews:
             sequences: The sequences.
 
         Returns:
-            Their media, each with its size in megabytes.
+            Their media, each with its size in megabytes and, for a clip, its length.
         """
         return [
             ScopeMedium(
@@ -98,6 +98,7 @@ class RunPlanViews:
                 found.sequence,
                 found.size_bytes / BYTES_PER_MEGABYTE,
                 _LEFT_OUT.get(found.state),
+                found.duration,
             )
             for found in self.media.media_of_sequences(sequences)
         ]

@@ -23,9 +23,10 @@ that task in step with the run's records (pacha.models.run_tasks).
 
 A run writes its proposals only once the worker has finished every medium, because a cancelled
 task is discarded whole (D-570). Without a tracker, a sequence gets one proposal for each
-category that the detector found in it, with every box of that category and the best score as
-its probability (D-130). The species model, the models of turned-on fields and the comparison
-model read the detector's animal boxes and give their proposals the same way (UC-33 V1).
+category that the detector found on its photos, with every box of that category there and the
+best score as its probability (D-130). The species model, the models of turned-on fields and the
+comparison model read the detector's animal boxes and give their proposals the same way (UC-33
+V1).
 
 The same line serves the runs that a person starts in UC-33 and the recompute of one sequence in
 UC-02 V16 (``start``), and their cancel and retry (``cancel``, ``retry``). ``RunJournals`` keeps
@@ -155,6 +156,7 @@ class ClassificationPorts:
         journals: The folder of the run journals, one file for each run that works on this
             computer (QA-4).
         fields: The fields whose models run and the values that Annotation knows (D-1038).
+        frame_stride: Gives the organisation's stride for clips, None while none is set (D-252).
     """
 
     outbox: Outbox
@@ -168,6 +170,7 @@ class ClassificationPorts:
     left_out: Callable[[Sequence[SequenceId]], Collection[MediaId]]
     journals: Path
     fields: RunFields
+    frame_stride: Callable[[], int | None]
 
 
 # pylint: disable-next=too-many-instance-attributes  # One per service and per part of the line.
@@ -517,9 +520,9 @@ class CardClassifications:
     def cancel(self, run: InferenceRunId, member: PersonId) -> None:
         """End a run Failed with the reason cancelled; it writes no proposals (D-570).
 
-        A run that works stops the worker at its next medium, and the next run in the line starts
-        once the worker's end arrives. A run that waits leaves the line. A run that this line
-        does not hold, such as an interrupted one, only gets its end record.
+        A run that works stops the worker at its next photo or read frame, and the next run in the
+        line starts once the worker's end arrives. A run that waits leaves the line. A run that
+        this line does not hold, such as an interrupted one, only gets its end record.
 
         Args:
             run: The run.
@@ -564,8 +567,8 @@ class CardClassifications:
     def _let_go(self, run: LineRun) -> None:
         """Take out of the line a run whose end is recorded.
 
-        A working run stops the worker at its next medium, and the line sends the next sheet once
-        the worker's end arrives. A waiting run leaves the line at once.
+        A working run stops the worker at its next photo or read frame, and the line sends the
+        next sheet once the worker's end arrives. A waiting run leaves the line at once.
         """
         if str(run.body.id) in self._runs:
             run.stopping = True
@@ -681,11 +684,13 @@ class CardClassifications:
             }
         )
         record = self._record("InferenceRun", member, continued.body, superseded=latest)
+        # Read before the record goes out, as _send asks of its callers (UC-33 E8).
+        stride = self._ports.frame_stride()
         # The record goes out before the list resumes the task, because the resume takes away the
         # mark of the person's retry. A refused save thus leaves the mark for the next look.
         self._records.save(record)
         continued.latest = RecordId(record.identifier)
-        self._join(continued)
+        self._join(continued, stride)
 
     def _resume_sources(self) -> ResumeSources:
         return ResumeSources(
@@ -729,7 +734,8 @@ class CardClassifications:
         if not launch.media:
             return self._end_unrun(launch)
         now = self._ports.clock.now()
-        # Every model loads before the record goes out, so a missing file leaves no run behind.
+        # Every model loads and the stride is read before the record goes out, so a missing or a
+        # locked file leaves no run behind.
         model = self._runnable(launch.detector.model)
         boxes = sheet_classifiers(
             self._ports.fields,
@@ -738,6 +744,7 @@ class CardClassifications:
             launch.classifiers,
             self._runnable,
         )
+        stride = self._ports.frame_stride()
         run = InferenceRunId(uuid.uuid4())
         launch = with_read_again(launch, self._store)
         # A long run waits while another one holds the hardware, and its sheet goes out when that
@@ -776,19 +783,20 @@ class CardClassifications:
                 ),
                 media={medium.path: medium for medium in launch.media},
                 classifiers=launch.classifiers,
-            )
+            ),
+            stride,
         )
         if continues is not None:
             self._let_go(continues)
         return run
 
-    def _join(self, run: LineRun) -> None:
+    def _join(self, run: LineRun, stride: int | None) -> None:
         """Let a run whose record is out wait for its turn, or send its sheet at once."""
         if run.body.state is InferenceRunState.QUEUED:
             self._queued.append(run)
             self._tasks.show(run)
         else:
-            self._send(run)
+            self._send(run, stride)
 
     def _end_unrun(self, launch: Launch) -> InferenceRunId:
         """Record a run that has no medium for the worker as Finished at once, covering nothing.
@@ -813,16 +821,26 @@ class CardClassifications:
     def _is_working(self) -> bool:
         return any(run.ended is None for run in self._runs.values())
 
-    def _send(self, run: LineRun) -> None:
+    def _send(self, run: LineRun, stride: int | None) -> None:
         """Send the sheet of a run that its record already shows Running.
 
         A worker whose program cannot start gives no end, so the run ends here at once with its
         reason, and the runs behind it wait for no one (UC-33 E3).
+
+        Args:
+            run: The run.
+            stride: The organisation's stride in frames, or None while none is set. The caller
+                reads it before it saves the run's record. A read that failed here would leave a
+                run Running without a sheet, which holds the line until PACHA starts again
+                (UC-33 E8).
         """
         self._runs[str(run.body.id)] = run
         self._tasks.show(run)
+        # A run that waited, or that a retry continues, reads its clips at the stride that holds
+        # when its sheet goes out, not when the run was first recorded (D-1114).
+        sheet = run.sheet.with_frame_stride(stride)
         try:
-            self._ports.worker.submit(run.sheet)
+            self._ports.worker.submit(sheet)
         except OSError as problem:
             _LOG.warning("The models worker did not start: %s", type(problem).__name__)
             run.ended = Ended(
@@ -889,20 +907,23 @@ class CardClassifications:
                 update={"state": InferenceRunState.RUNNING, "started_at": self._ports.clock.now()}
             )
             record = self._record("InferenceRun", run.author, running, superseded=run.latest)
+            # A refused read leaves the run Queued for a later look (UC-33 E8).
+            stride = self._ports.frame_stride()
             self._records.save(record)
             self._queued.popleft()
             # The run's end record copies this body, so the report keeps when it started (UC-40).
             run.body = running
             run.latest = RecordId(record.identifier)
-            self._send(run)
+            self._send(run, stride)
 
     def _take_result(self, run: LineRun, result: Detected | MediumUnread) -> None:
         run.take_in(result)
         # The run keeps the result first, since a full disk may refuse the journal's line, and a
         # retry after a cut then only scores that medium again (QA-4).
         self._journals.append(run.body.id, result)
-        # A person may cancel the task in the list; the worker then stops at its next medium,
-        # and the run writes no proposal (UC-50 E2, D-570).
+        # A person may cancel the task in the list, which the line learns with the next result. The
+        # worker then stops at its next photo or read frame, and the run writes no proposal (UC-50
+        # E2, D-570).
         if not run.report() and not run.stopping:
             run.stopping = True
             self._ports.worker.stop(run.body.id)

@@ -94,15 +94,15 @@ def shares_by_field(
 
 
 def ranked(
-    row: Scores, categories: Sequence[str], kept: int | None = RANKED
+    row: Scores, categories: Sequence[str], kept: int = RANKED
 ) -> tuple[RankedCategory, ...]:
     """Give the most probable categories of one crop, the most probable first.
 
     Args:
         row: The probabilities of one crop for one field.
         categories: The field's categories, in the order of the row.
-        kept: How many categories to give, five for an evaluation (D-829), or None for all of
-            them, as an inference run keeps (D-130).
+        kept: How many categories to give, five for an evaluation (D-829) and 20 for the boxes
+            that a run names (D-1114).
 
     Returns:
         The kept most probable categories, or all of them when the field has fewer; a tie keeps

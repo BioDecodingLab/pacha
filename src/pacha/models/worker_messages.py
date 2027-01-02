@@ -106,8 +106,9 @@ class BoxClassifier:
 
     A sheet lists its classifiers in the order of their weights, which follow the detector's
     (UC-33 V1). The worker runs each classifier on the boxes of the categories that the classifier
-    reads, and it returns every category with its probability, since no confidence threshold
-    applies (D-130). A model reads its own input size, so two sizes are two models (D-818).
+    reads, and it returns the most probable categories with their probabilities, since no
+    confidence threshold applies (D-130, D-1114). A model reads its own input size, so two sizes
+    are two models (D-818).
 
     Attributes:
         input_size: The side, in pixels, of the square image that the classifier reads.
@@ -253,8 +254,10 @@ class RunSettings:
             (D-828); None for a job that starts at its first medium. An inference retry lists the
             media that its journal lacks instead (UR7 of docs/design/models-and-datasets.md).
         brighter_copy: Whether the detector and the classifiers read a brighter copy of each
-            photo, which an annotator may ask for when recomputing the proposals of a night
-            sequence (UC-02 V16).
+            photo and read frame, which an annotator may ask for when recomputing the proposals
+            of a night sequence (UC-02 V16).
+        frame_stride: The organisation's stride, the frames from one read frame of a clip to the
+            next; None while a coordinator set none, which gives one read frame a second (D-252).
     """
 
     input_size: int
@@ -263,18 +266,24 @@ class RunSettings:
     training: TrainingSettings | None = None
     resume_after: Path | None = None
     brighter_copy: bool = False
+    frame_stride: int | None = None
 
     def __post_init__(self) -> None:
-        """Refuse an input without pixels and a score outside the range of scores.
+        """Refuse an input without pixels, a score outside 0 to 1 and a stride below one frame.
 
         Raises:
-            ValueError: The input size is not positive, or the lowest score lies outside 0 to 1.
+            ValueError: The input size is not positive, the lowest score lies outside 0 to 1, or
+                the stride is below 1.
         """
         if self.input_size <= 0:
             problem = f"a model reads at least one pixel, not an input size of {self.input_size}"
             raise ValueError(problem)
         if not 0.0 <= self.lowest_score <= 1.0:
             problem = f"a score lies between 0 and 1, not at {self.lowest_score}"
+            raise ValueError(problem)
+        # A stride of no frames would never reach the end of a clip.
+        if self.frame_stride is not None and self.frame_stride < 1:
+            problem = f"a stride is at least one frame, not {self.frame_stride}"
             raise ValueError(problem)
 
 
@@ -289,7 +298,9 @@ code (D-1058).
 
 
 def is_clip(medium: Path) -> bool:
-    """Tell whether a medium's file is a clip, which the filling model reads frame by frame.
+    """Tell whether a medium's file is a clip.
+
+    The detector reads a clip at its read frames, and the filling model frame by frame.
 
     Args:
         medium: The medium's path.
@@ -424,6 +435,20 @@ class JobSheet:
             classifiers=(*self.classifiers, *(classifier for _, classifier in classifiers)),
         )
 
+    def with_frame_stride(self, stride: int | None) -> Self:
+        """Give this sheet with the organisation's stride, by which the worker reads its clips.
+
+        Args:
+            stride: The frames from one read frame to the next, or None for one frame a second.
+
+        Returns:
+            A sheet equal to this one but for its stride.
+
+        Raises:
+            ValueError: The stride is below one frame.
+        """
+        return replace(self, settings=replace(self.settings, frame_stride=stride))
+
     def with_known(self, known: list[KnownBox]) -> Self:
         """Give this sheet with the boxes that the filling model starts from and ends at.
 
@@ -485,8 +510,8 @@ class BoxRanking(FrozenModel):
         classifier: The classifier's position among the sheet's classifiers, so that the guesses
             of the comparison model stay apart from those of the current model (UC-33 main.2).
         field: The observation field.
-        categories: Every category of the field with its probability, the most probable first
-            (D-130).
+        categories: The most probable categories of the field with their probabilities, the most
+            probable first (D-130, D-1114).
     """
 
     classifier: int
@@ -495,7 +520,7 @@ class BoxRanking(FrozenModel):
 
 
 class DetectedBox(FrozenModel):
-    """One box that a detector found in one medium.
+    """One box that a detector found in a photo or in one read frame of a clip.
 
     Attributes:
         box: The rectangle relative to the medium, each value between 0 and 1.
@@ -504,20 +529,23 @@ class DetectedBox(FrozenModel):
         score: The model's confidence in the box, between the sheet's lowest score and 1.
         rankings: What the sheet's classifiers that read the box's category gave it, one ranking
             for each classifier and field; none for a box that no classifier reads.
+        instant: How far into a clip the box's read frame lies; None for a box of a photo.
     """
 
     box: Box
     category: int
     score: float
     rankings: tuple[BoxRanking, ...] = ()
+    instant: dt.timedelta | None = None
 
 
 class Detected(FrozenModel):
     """Gives the boxes that the job's detector found in one medium, best score first.
 
-    A box carries the rankings of its classifiers, so one line holds a medium's whole result. A
-    journal of results therefore never keeps a box without its rankings, and a retry sends again
-    each medium that the journal lacks (UC-33 E10).
+    A clip gives one message with the boxes of all its read frames. A box carries the rankings of
+    its classifiers, so one line holds a medium's whole result. A journal of results therefore
+    never keeps a box without its rankings, and a retry sends again each medium that the journal
+    lacks (UC-33 E10).
 
     Attributes:
         message: The name that tells this message from the others on the pipe.

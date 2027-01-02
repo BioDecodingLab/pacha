@@ -52,6 +52,7 @@ def test_an_imported_cards_sequences_get_the_detectors_proposals(tmp_path: Path)
             left_out=lambda _sequences: frozenset(),
             journals=tmp_path / "journals",
             fields=FakeRunFields(),
+            frame_stride=lambda: None,
         )
         classifications = CardClassifications(own, ports)
         add_current_detector(own)

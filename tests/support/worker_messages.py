@@ -79,10 +79,12 @@ MESSAGE_STRATEGIES: Final = MessageStrategies(
         # A job sheet names the run or model it serves, since the worker reports and stops jobs
         # by that subject.
         JobSheet: {"subject": st.text(min_size=1)},
-        # A model reads at least one pixel, and a score lies between 0 and 1.
+        # A model reads at least one pixel, a score lies between 0 and 1, and a stride is at
+        # least one frame.
         RunSettings: {
             "input_size": st.integers(min_value=1),
             "lowest_score": st.floats(min_value=0.0, max_value=1.0),
+            "frame_stride": st.none() | st.integers(min_value=1),
         },
         # A field that a model names has at least one category.
         LearnedField: {"categories": st.lists(st.text(), min_size=1, max_size=4).map(tuple)},

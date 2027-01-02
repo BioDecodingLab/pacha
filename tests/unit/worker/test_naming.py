@@ -125,7 +125,7 @@ def _assert_ranks(
 
 
 @pytest.mark.parametrize("kind", [JobKind.INFERENCE, JobKind.RECOMPUTE, JobKind.RESUME])
-def test_each_box_of_a_named_category_gets_every_category_of_each_field_from_its_own_crop(
+def test_each_box_of_a_named_category_gets_the_ranking_of_each_field_from_its_own_crop(
     tmp_path: Path, kind: JobKind
 ) -> None:
     sheet = _sheet(tmp_path, [_photo(tmp_path / "a.png")], read=(1,), kind=kind)
@@ -143,6 +143,23 @@ def test_each_box_of_a_named_category_gets_every_category_of_each_field_from_its
     assert (blue.category, red.category) == (1, 1)
     _assert_ranks(blue.rankings, _expected(_BLUE_WEIGHTS))
     _assert_ranks(red.rankings, _expected(_RED_WEIGHTS))
+
+
+def test_a_box_gets_the_20_most_probable_categories_of_a_field_that_has_more(
+    tmp_path: Path,
+) -> None:
+    names = tuple(f"species-{number}" for number in range(25))
+    # Each category of the red crop is more probable than the one before it.
+    red = tuple(number / 10 for number in range(25))
+    model = tiny_classifier(tmp_path / "many.onnx", (red, (0.0,) * 25, (0.0,) * 25), 8)
+    sheet = _detector_sheet(tmp_path, [_photo(tmp_path / "a.png")]).with_classifiers(
+        [(model, BoxClassifier(8, (LearnedField(_SPECIES, names),), (0,)))]
+    )
+
+    (message,) = _run(sheet)
+
+    (ranking,) = _detected(message).boxes[0].rankings
+    assert [each.category for each in ranking.categories] == list(reversed(names[5:]))
 
 
 def test_each_classifier_ranks_its_own_fields_on_its_own_boxes_at_its_own_input_size(

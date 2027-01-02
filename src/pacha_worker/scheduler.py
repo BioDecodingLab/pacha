@@ -2,9 +2,9 @@
 
 A quick request, such as the detection of the sequence an annotator opens, runs ahead of a long
 run, which keeps its place (S7 of D-1061). The worker therefore advances its jobs one step at a
-time, a step being one medium or one batch of training: each step goes to the oldest quick job
-while any waits, and otherwise to the oldest long run. A long run that a quick job passes resumes
-at its next step, and long runs never pass each other.
+time, a step being one medium, one read frame of a clip or one batch of training. Each step goes
+to the oldest quick job while any waits, and otherwise to the oldest long run. A long run that a
+quick job passes resumes at its next step, and long runs never pass each other.
 """
 
 from collections import deque
@@ -15,10 +15,10 @@ from pacha.models.worker_messages import Ended, FromWorker, JobKind, JobOutcome,
 from pacha.shared_kernel.enumerations import StopReason
 
 type Steps = Generator[FromWorker | None, None, None]
-"""The steps of one job, one medium or one batch of training each, so the scheduler can pause.
+"""The steps of one job, a medium, a clip's frame or a training batch each, so it can pause.
 
 A step gives the message of its medium or epoch, or None when the step has no message for the
-core, as a timing's media and a training run's batches do.
+core, as a timing's media, a clip's read frames and a training run's batches do.
 """
 
 type Runner = Callable[[JobSheet], Steps]
@@ -114,7 +114,7 @@ class Scheduler:
         return []
 
     def step(self) -> list[FromWorker]:
-        """Advance the job whose turn it is by one medium.
+        """Advance the job whose turn it is by one step.
 
         Returns:
             The messages of that step: the result of one medium, or the end of the job. Nothing

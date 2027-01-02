@@ -123,11 +123,14 @@ class ProposedBox(FrozenModel):
         medium: The medium.
         box: The rectangle relative to the medium.
         score: The detector's score, at or above the lowest kept score (D-255).
+        instant: How far into a clip the box's read frame lies; None for a box of a photo.
     """
 
     medium: MediaId
     box: Box
     score: float
+    # No release wrote this record without the key, so no older record needs an adapter (D-1093).
+    instant: dt.timedelta | None = None
 
 
 class ProposalBody(FrozenModel):

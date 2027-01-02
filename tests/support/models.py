@@ -436,6 +436,21 @@ class FakeSources:
         return self.content
 
 
+@dataclasses.dataclass
+class FakeStride:
+    """The organisation's stride for clips, which a test sets as a coordinator would (D-252).
+
+    Attributes:
+        frames: The frames from one read frame to the next, or None while none is set.
+    """
+
+    frames: int | None = None
+
+    def __call__(self) -> int | None:
+        """Give the stride in force."""
+        return self.frames
+
+
 @dataclasses.dataclass(frozen=True)
 # pylint: disable-next=too-many-instance-attributes  # One field for each fake that a test reads.
 class _Fakes:
@@ -462,6 +477,7 @@ class _Fakes:
     signers: dict[ComputerKeyId, PersonId] = dataclasses.field(
         default_factory=lambda: {KEY: COORDINATOR}
     )
+    stride: FakeStride = dataclasses.field(default_factory=FakeStride)
 
 
 def _recording(own: OwnFile, *, accepting: bool) -> tuple[History, FakeOutbox, FakeClock]:
@@ -490,6 +506,7 @@ def _line_ports(
         left_out=lambda _sequences: frozenset(),
         journals=folder / "journals",
         fields=fakes.run_fields,
+        frame_stride=fakes.stride,
     )
 
 
@@ -544,6 +561,7 @@ class ModelsWorld:
         signers: The person of each computer's key, who signs the runs that a restart takes up.
         timing_log: The measurement log of the shell, which the comparison reads.
         detector_results: The stored results of the detectors and the unanswered sequences.
+        stride: The organisation's stride for clips, None until a test sets one.
     """
 
     folder: Path
@@ -576,6 +594,7 @@ class ModelsWorld:
     signers: dict[ComputerKeyId, PersonId]
     timing_log: FakeTimingLog
     detector_results: FakeDetectorResults
+    stride: FakeStride
     rows_by_hand: RowsByHand = dataclasses.field(init=False)
 
     def __post_init__(self) -> None:
@@ -671,6 +690,7 @@ class ModelsWorld:
                 fakes.signers,
                 fakes.timing_log,
                 fakes.detector_results,
+                fakes.stride,
             )
 
     def restart(self) -> None:

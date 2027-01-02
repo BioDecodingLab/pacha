@@ -1,9 +1,9 @@
 """The worker's side of the pipe: it reads the core's messages and writes the jobs' results.
 
 A thread reads the core's messages line by line while the jobs run, so a quick job or a stop that
-arrives during a long run takes effect at the run's next medium (S7 of D-1061). Only the loop of
-serve writes, one message of strict JSON per line, so two messages never mix on the pipe
-(D-1050).
+arrives during a long run takes effect before the run's next photo, read frame or training batch
+(S7 of D-1061). Only the loop of serve writes, one message of strict JSON per line, so two
+messages never mix on the pipe (D-1050).
 """
 
 import queue

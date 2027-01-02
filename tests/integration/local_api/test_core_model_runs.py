@@ -613,7 +613,8 @@ def test_a_first_plan_times_the_detector_once_and_the_started_run_shows_in_the_r
         window.call("/models/start_inference_run", request=request)
 
         (sheet,) = sheets
-        assert len(sheet.media_paths) == 2
+        # The sheet carries the organisation's stride to the worker (D-252).
+        assert (len(sheet.media_paths), sheet.settings.frame_stride) == (2, 5)
         (row,) = _report(window, KEY)
         assert (row["name"], row["state"], row["ran_on"]) == ("CARD 7", "Running", None)
         progress = row["progress"]

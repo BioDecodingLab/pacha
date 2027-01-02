@@ -3,12 +3,14 @@
 A species model names the animals in the current detector's boxes, and the model of another field
 does the same for its field (UC-33 V1). Crops are cut when the run reads them and never stored
 (S6 of D-1061), with the resize and the values of pacha_worker.crops, so a model scores what it
-learned on. No confidence threshold applies, so each box gets every category with its
-probability, ranked (D-130).
+learned on. No confidence threshold applies, so each box gets its most probable categories with
+their probabilities, ranked (D-130). A species model has thousands of categories, which would
+make one box take 165 kB on the pipe and in the journal of a run, so a box keeps 20 (D-1114).
 """
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Final
 
 import numpy as np
 from PIL import Image
@@ -17,6 +19,9 @@ from pacha.models.worker_messages import BoxClassifier, BoxRanking, DetectedBox
 from pacha_worker.crops import cut
 from pacha_worker.figures import ranked, shares_by_field
 from pacha_worker.scoring import Classifier
+
+NAMED_CATEGORIES: Final = 20
+"""The most probable categories of a field that a classifier sends for each box (D-1114)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +82,7 @@ def _rankings(
             BoxRanking(
                 classifier=position,
                 field=learned.field,
-                categories=ranked(shares[0], learned.categories, kept=None),
+                categories=ranked(shares[0], learned.categories, kept=NAMED_CATEGORIES),
             )
             for learned, shares in shares_by_field(outputs, classifier.settings.fields, rows=1)
         )

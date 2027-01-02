@@ -473,12 +473,14 @@ class SequenceMediumReading(FrozenModel):
         sequence: The sequence that holds it.
         size_bytes: The size of its file.
         state: Whether its file is whole, erased or in «Papelera» (D-956).
+        duration: A clip's length; None for a photo and for a clip whose length is unknown.
     """
 
     medium: MediaId
     sequence: SequenceId
     size_bytes: int
     state: FileState
+    duration: dt.timedelta | None
 
 
 class FieldNameReading(FrozenModel):
