@@ -6,9 +6,10 @@ Annotation tells her which batch to take (D-414). Flow V1 opens a review batch o
 Review sequence starts, and flow E1 opens Synchronisation's file, which tells when the computer
 last synchronised. In V4 and E1 a fake view gives the pending items, since what they check does not
 depend on the kinds. Flow V5 opens the computers of a coordinator and of a member without a role,
-and reads each home from the real files of its computer. The flows that read the remaining items
-and the matches by name report pending with the task they wait for (D-1038); the task that fills a
-view writes their steps here.
+and reads each home from the real files of its computer. Flow V6 opens the Field register beside
+the shell's file, in uc_51_register.py. The flows that read the remaining items and the matches by
+name report pending with the task they wait for (D-1038); the task that fills a view writes their
+steps here.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -41,6 +42,7 @@ from pacha.shared_kernel.enumerations import NoticeFilter, NoticeKind, PendingIt
 from pacha.shared_kernel.identifiers import BatchId, NoticeId, PersonId, StorageAccountId
 from pacha.synchronisation.exchange_store import ExchangeOutcome
 from tests.acceptance.steps.scenario import Keyword, Step
+from tests.scenario_bindings.desktop_shell.uc_51_register import RegisterLineFlow
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_founding import founding_record
 from tests.support.desktop_shell import (
@@ -110,10 +112,6 @@ _WAITING: Final = {
         " week's figures and the recent activity, which the design does not name"
     ),
     "V3": "list_matches over the modules' names, which task #437 builds",
-    "V6": (
-        "a Field register beside the shell's file and the erasure of the bin after 30 days, "
-        "which task #520 binds"
-    ),
 }
 
 
@@ -204,6 +202,11 @@ class ConsultWorkWorld:  # pylint: disable=too-many-instance-attributes,too-many
     station: FoundingWorld | None = None
     valeria: PersonId | None = None
     roleless: _MemberWithoutRole | None = None
+    register_line: RegisterLineFlow = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Give flow V6 its steps, which open the register's file when they need it."""
+        self.register_line = RegisterLineFlow(self.folder, self.stack)
 
     def given(self, step: Step) -> None:
         """Arrange the state that a Given step states."""
@@ -219,11 +222,14 @@ class ConsultWorkWorld:  # pylint: disable=too-many-instance-attributes,too-many
         return True
 
     def snapshot(self) -> bytes:
-        """Digest the shell's file, the fakes and the file of Synchronisation in E1."""
+        """Digest the shell's file, the fakes and the files of flows E1 and V6."""
         station = b"" if self.station is None else self.station.snapshot()
-        return self.shell.snapshot() + station
+        return self.shell.snapshot() + station + self.register_line.snapshot()
 
     def _run(self, keyword: Keyword, step: Step) -> None:
+        if step.flow == "V6":
+            self.register_line.run(keyword, step)
+            return
         if step.flow in _WAITING:
             pytest.skip(f"pending: UC-51 flow {step.flow} waits for {_WAITING[step.flow]}")
         for registered, pattern, method in _REGISTRY:

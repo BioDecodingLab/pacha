@@ -45,12 +45,14 @@ instants = st.datetimes(
 def test_a_unique_code_is_free_and_keeps_a_free_code(code: str, taken: frozenset[str]) -> None:
     result = unique_code(code, taken)
 
-    assert result not in taken
-    assert (result == code) is (code not in taken)
+    held = {one.casefold() for one in taken}
+    assert result.casefold() not in held
+    assert (result == code) is (code.casefold() not in held)
 
 
 def test_a_taken_code_takes_the_first_free_number() -> None:
     assert unique_code("AWT", {"AWT", "AWT-2"}) == "AWT-3"
+    assert unique_code("Rio Claro", {"rio claro", "RIO CLARO-2"}) == "Rio Claro-3"
 
 
 @pytest.mark.parametrize(

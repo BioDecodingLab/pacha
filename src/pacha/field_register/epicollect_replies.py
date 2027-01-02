@@ -20,7 +20,12 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from pacha.field_register.domain import CarcassAnswer, Entry, WrittenAnswer
+from pacha.field_register.domain import (
+    CarcassAnswer,
+    Entry,
+    WrittenAnswer,
+    read_camera_label,
+)
 from pacha.shared_kernel.dtos import FormQuestion, Position
 from pacha.shared_kernel.enumerations import VisitAction, VisitAnswerKind
 
@@ -329,7 +334,8 @@ def entry_of(answers: Answers, mapping: SavedMapping, shape: FormShape) -> Entry
         created_at=created_at,
         uploaded_at=_instant(answers.get("uploaded_at")) or created_at,
         station_name=_text(keys.first(answers, VisitAnswerKind.STATION_NAME)),
-        camera_label=camera,
+        camera_label=read_camera_label(camera),
+        camera_typed=camera if camera != read_camera_label(camera) else None,
         action=action,
         typed_moment=typed,
         camera_on=yes_or_no(keys.first(answers, VisitAnswerKind.CAMERA_ON)),
@@ -559,7 +565,8 @@ def _brought(answers: Answers, keys: _KeysByMeaning, action: VisitAction) -> str
     """Read the camera that a swap brings, by its owner and number like the camera (D-650)."""
     if action is not VisitAction.SWAP:
         return None
-    return _text(keys.first(answers, VisitAnswerKind.CAMERA_BROUGHT)) or None
+    typed = _text(keys.first(answers, VisitAnswerKind.CAMERA_BROUGHT))
+    return read_camera_label(typed) if typed else None
 
 
 def _kept(answers: Answers, keys: _KeysByMeaning, action: VisitAction) -> tuple[WrittenAnswer, ...]:

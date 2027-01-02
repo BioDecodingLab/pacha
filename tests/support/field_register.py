@@ -576,11 +576,12 @@ class RegisterWorld:
     @classmethod
     @contextlib.contextmanager
     # pylint: disable-next=too-many-locals  # One local per fake that the world wires and keeps.
-    def open(cls, folder: Path) -> Iterator["RegisterWorld"]:
+    def open(cls, folder: Path, *, start: dt.datetime = NOW) -> Iterator["RegisterWorld"]:
         """Open a fresh world in a folder, and close its file at the end.
 
         Args:
             folder: A folder of the test's own.
+            start: The first instant of the world's clock.
 
         Yields:
             The world.
@@ -591,7 +592,7 @@ class RegisterWorld:
             bus = RecordBus(waiting.history, waiting)
             bus.subscribe(FieldRegisterSubscriber(own).subscriber)
             outbox = FakeOutbox(waiting, bus)
-            cards, times, clock = FakeCards(), FakeConfirmedTimes(), FakeClock(NOW)
+            cards, times, clock = FakeCards(), FakeConfirmedTimes(), FakeClock(start)
             media, epicollect, work = FakeDeploymentMedia(), FakeEpicollect(), FakeWork()
             secrets, folder_secrets = FakeSecrets(), FakeSecrets()
             people = {

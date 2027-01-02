@@ -3,11 +3,12 @@
 Flows V8, V15, E9, E10 and E11 run against the register's own file and a fake Epicollect project.
 E8 runs to the step that reads the connected form while the project cannot be reached, and
 reports pending there (point QFR4-12 of docs/design/field-register.md). The flows that read
-deployments, their checks and their restores run through uc_13_deployments.py. Each flow in
-``_WAITING`` reports pending with what it waits for: main-retrieve waits for the nights marked
-«hora no recuperable», and the other flows for the tasks that bind their steps. The scenario
-rules report a flow pending before any step reaches this binding when it names a skeleton
-operation, as V1, V5, V7 and V12 do with the effort report and the camera operation matrix.
+deployments, their checks and their restores run through uc_13_deployments.py. The flows that
+import the register, V6, V9, V13, V14, V16, E14 and E15, run through uc_13_imports.py. The flows
+of ``_WAITING`` report pending: main-retrieve waits for the nights marked «hora no recuperable».
+The scenario rules report a flow pending before any step reaches this binding when it names a
+skeleton operation, as V1, V5, V7 and V12 do with the effort report and the camera operation
+matrix.
 """
 
 # pylint: disable=duplicate-code  # Every binding reads its steps in the same shape.
@@ -58,6 +59,8 @@ from tests.contract_bindings.field_register.epicollect import (
 from tests.contract_bindings.field_register.import_queries import FORM
 from tests.scenario_bindings.field_register.uc_13_card_dates import CardDatesFlow
 from tests.scenario_bindings.field_register.uc_13_deployments import FLOWS, DeploymentFlows
+from tests.scenario_bindings.field_register.uc_13_imports import BEFORE_THE_IMPORTS, ImportFlows
+from tests.scenario_bindings.field_register.uc_13_imports import FLOWS as IMPORT_FLOWS
 from tests.support.field_register import (
     COORDINATOR,
     KEY,
@@ -69,13 +72,6 @@ from tests.support.media_world import MediaWorld
 
 _WAITING: Final = {
     "main-retrieve": "the nights marked «hora no recuperable», which no merged task derives",
-    "V6": "its steps, which a later task binds",
-    "V9": "its steps, which a later task binds",
-    "V13": "its steps, which a later task binds",
-    "V14": "its steps, which a later task binds",
-    "V16": "its steps, which a later task binds",
-    "E14": "its steps, which a later task binds",
-    "E15": "its steps, which a later task binds",
 }
 """The flows that this binding leaves pending, each with what it waits for (FRQ3-10)."""
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
@@ -116,11 +112,13 @@ class ManageDeploymentsWorld:
         flows: The steps of the flows that read deployments, in uc_13_deployments.py.
         card_dates: The steps of flow E6, which join the register with Media, in
             uc_13_card_dates.py.
+        imports: The steps of the flows that import the register, in uc_13_imports.py.
     """
 
     register: RegisterWorld
     flows: DeploymentFlows
     card_dates: CardDatesFlow
+    imports: ImportFlows
     refused: Exception | None = None
     preview: ImportPreview | None = None
     lists: tuple[int, int, int, int] = (0, 0, 0, 0)
@@ -142,11 +140,15 @@ class ManageDeploymentsWorld:
 
     def snapshot(self) -> bytes:
         """Digest the register's file and the records made, and Media's once flow E6 opened it."""
-        return hashlib.sha256(self.register.snapshot() + self.card_dates.snapshot()).digest()
+        made = self.register.snapshot() + self.card_dates.snapshot() + self.imports.snapshot()
+        return hashlib.sha256(made).digest()
 
     def _run(self, keyword: Keyword, step: Step) -> None:
         if step.flow in FLOWS:
             self.flows.run(keyword, step)
+            return
+        if step.flow in IMPORT_FLOWS:
+            self.imports.run(keyword, step)
             return
         if step.flow == "E6" and self.card_dates.run(keyword, step):
             return
@@ -648,4 +650,9 @@ def open_world(folder: Path) -> Iterator[ManageDeploymentsWorld]:
             register,
             DeploymentFlows(register),
             CardDatesFlow(register, lambda: stack.enter_context(MediaWorld.open(folder / "media"))),
+            ImportFlows(
+                lambda: stack.enter_context(
+                    RegisterWorld.open(folder / "imports", start=BEFORE_THE_IMPORTS)
+                )
+            ),
         )

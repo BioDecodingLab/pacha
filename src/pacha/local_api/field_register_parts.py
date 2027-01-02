@@ -5,13 +5,17 @@ arbiter's ruling of 17 December 2026 under D-1114). A task that wires the Field 
 this file alone, so ``core.py`` stays under Pylint's limit of 1,000 lines.
 """
 
+from functools import partial
+
 from pacha.field_register.adapters import ADAPTERS as REGISTER_ADAPTERS
 from pacha.field_register.adapters import AnnotationWork, EpicollectParts, SurveySpecies
+from pacha.field_register.client_apps import FolderClientApp, follow_folder_app
 from pacha.field_register.ports import RegisterPorts
 from pacha.field_register.service import FieldRegister
 from pacha.local_api.composed_module import ComposedModule
 from pacha.local_api.handing_outbox import HandingOutbox
 from pacha.local_api.media_views import media_view
+from pacha.local_api.module_starts import StartMoment
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.views import (
     AnswerView,
@@ -23,6 +27,7 @@ from pacha.shared_kernel.views import (
     SequenceView,
 )
 from pacha.synchronisation.adapters.coordinator_files import CoordinatorFiles
+from pacha.synchronisation.exchange_sources import FolderList
 
 
 def field_register_wiring(parts: ComposedModule) -> FieldRegister:
@@ -63,5 +68,15 @@ def field_register_wiring(parts: ComposedModule) -> FieldRegister:
         secrets=store,
         coordinators_folder=folder,
         reads=parts.seen.register,
+    )
+
+    def folder_now() -> FolderClientApp:
+        fixed = FolderList(tuple(parts.exchange.folders.written()))
+        return adapters.coordinators_folder(CoordinatorFiles(parts.exchange.cloud, fixed))
+
+    # Every exchange but the closing one may bring another coordinator's replacement or
+    # disconnection of the client app (UC-13 V13.2).
+    parts.starts.add(
+        StartMoment.ARRIVAL, partial(follow_folder_app, store, folder_now, parts.apart)
     )
     return FieldRegister(parts.own, ports)

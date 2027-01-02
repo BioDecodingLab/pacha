@@ -150,7 +150,7 @@ The following parts need work outside this screen:
 
 - `list_matches` answers 501 until [#437](https://github.com/BioDecodingLab/pacha/issues/437) builds `SearchView` ([D-1038](../decisions.md#technology-of-the-modules)). The scenario of V3 waits for the same task.
 - `get_pending_work` serves the [kinds that Annotation holds](../design/desktop-shell.md#what-waits-for-a-person-in-annotations-file) and [those of membership and of the register](../design/desktop-shell.md#what-waits-for-a-person-in-the-files-of-membership-and-of-the-register). The kinds of Models and datasets wait for [#439](https://github.com/BioDecodingLab/pacha/issues/439), and Media's stages for a task that is not open yet.
-- The main scenario waits for [#439](https://github.com/BioDecodingLab/pacha/issues/439) and for the view of the week, and the scenario of V6 for [#520](https://github.com/BioDecodingLab/pacha/issues/520).
+- The main scenario waits for [#439](https://github.com/BioDecodingLab/pacha/issues/439) and for the view of the week.
 - Late acts ([#1038](https://github.com/BioDecodingLab/pacha/issues/1038)), refused acts ([#495](https://github.com/BioDecodingLab/pacha/issues/495)), the sequences to prioritise ([#284](https://github.com/BioDecodingLab/pacha/issues/284)) and Consult sequences ([#311](https://github.com/BioDecodingLab/pacha/issues/311)) have no screen yet, so their items and matches open nothing.
 - A survey opens for a coordinator only, because the surveys screen has no view for an annotator yet.
 - The week's figures and the recent activity wait for a view that the design does not name, and their cards stay hidden until then.

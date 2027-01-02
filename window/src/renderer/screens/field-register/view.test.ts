@@ -18,6 +18,7 @@ import {
   type Doubt,
   endsAtLastPhoto,
   goneTitles,
+  type Grouped,
   groupingsOf,
   KEEP_NEW,
   losesNeededTitle,
@@ -28,6 +29,7 @@ import {
   offsetSuffix,
   type Preview,
   resolutionsOf,
+  withChoice,
   currentMatches,
 } from './view.ts';
 
@@ -160,6 +162,15 @@ describe('the doubts and names', () => {
   });
 });
 
+const NEW_STATION = {
+  station: null,
+  proposed_new: true,
+  doubt: null,
+};
+
+// A new station's grouping whose names are all typed where a deployment starts.
+const named = (...spellings: string[]) => ({ ...NEW_STATION, spellings, labels: spellings });
+
 describe('the groupings', () => {
   const CAMERAS = [
     { id: 'c22', name: 'CAM 22' },
@@ -175,6 +186,7 @@ describe('the groupings', () => {
     camera,
     proposed_new: camera === null,
     spellings,
+    labels: spellings,
   });
   // Confirmed deployments that carry every spelling, as a camera and as a station.
   const carrying = (groupings: ReturnType<typeof groupingsOf>): Built[] =>
@@ -200,10 +212,54 @@ describe('the groupings', () => {
     expect(correctionsOf(groupings, chosen, [])).toEqual([]);
   });
 
+  // The preview shows the typed texts, and a deployment carries the label as read (D-620).
+  const typed = (camera: string | null) => ({
+    ...written(camera, 'CAMCT22', 'CAM CT 22'),
+    labels: ['CAM 22'],
+  });
+
+  it('writes her camera for the label that the deployments carry (UC-13 V9.3)', () => {
+    const groupings = groupingsOf(preview([typed(null)]), CAMERAS.slice(1), [], []);
+    const chosen = new Map(groupings.map((one) => [one.key, 'c31']));
+    const confirmed = [{ camera_label: 'CAM 22' } as Built];
+
+    expect(correctionsOf(groupings, chosen, confirmed)).toMatchObject([
+      { typed_label: 'CAM 22', camera: 'c31' },
+    ]);
+  });
+
+  // The register may know the deleted camera by its label as read or as the team typed it.
+  it.each(['CAM 22', 'CAM CT 22'])('offers to restore the deleted camera «%s» (D-789)', (name) => {
+    const deleted = [{ id: 'd22', name }];
+    const [grouping] = groupingsOf(preview([typed(null)]), [], [], deleted);
+
+    expect(grouping?.restorable).toBe('d22');
+  });
+
+  it('offers no new camera beside the listed one of the same label', () => {
+    const [grouping] = groupingsOf(preview([typed('c22')]), CAMERAS, [], []);
+
+    expect(grouping?.mayBeNew).toBe(false);
+  });
+
+  it('gives two groupings of one spelling a key each', () => {
+    const groupings = groupingsOf(
+      {
+        ...preview([]),
+        stations: [named('Norte'), { ...named('Norte'), station: 's1', proposed_new: false }],
+      },
+      [],
+      [],
+      [],
+    );
+
+    expect(new Set(groupings.map((one) => one.key)).size).toBe(2);
+  });
+
   it('writes a station’s correction although its deployment is left out (UC-13 V9.3)', () => {
     const typed: Preview = {
       ...preview([]),
-      stations: [{ station: null, proposed_new: true, spellings: ['ST4l'], doubt: null }],
+      stations: [named('ST4l')],
     };
     const groupings = groupingsOf(typed, [], [{ id: 's22', name: 'ST22' }], []);
     const chosen = new Map(groupings.map((one) => [one.key, 's22']));
@@ -272,26 +328,69 @@ describe('the groupings', () => {
     );
   });
 
-  it('corrects a station by its own identifier and leaves a doubtful one to its doubt', () => {
+  it('sends only the names typed where a new deployment starts without a doubt', () => {
     const groupings = groupingsOf(
       {
         ...preview([]),
         stations: [
-          { station: null, proposed_new: true, spellings: ['Loma'], doubt: null },
-          { station: null, proposed_new: true, spellings: ['Lejos'], doubt: FAR_DOUBT },
+          // «Sur» was typed by mistake at a later visit at «Norte».
+          { ...named('Norte'), station: 's1', spellings: ['Norte', 'Sur'] },
+          // «Rio Claro» was typed far from its station, so its own doubt decides it.
+          {
+            ...named('Quebrada Honda'),
+            spellings: ['Quebrada Honda', 'Rio Claro'],
+            doubt: FAR_DOUBT,
+          },
+          { ...NEW_STATION, spellings: ['Paso 18'], labels: [] },
         ],
       },
       [],
       [{ id: 's6', name: 'ST06' }],
       [],
     );
+    const chosen = new Map(groupings.map((one) => [one.key, 's6']));
 
-    expect(groupings.map((grouping) => grouping.key)).toEqual(['Station:Loma']);
-    const chosen = new Map([['Station:Loma', 's6']]);
-    const [correction, ...rest] = correctionsOf(groupings, chosen, carrying(groupings));
+    const sent = correctionsOf(groupings, chosen, []);
 
-    expect(rest).toEqual([]);
-    expect(correction).toMatchObject({ kind: 'Station', station: 's6', camera: null });
+    // No deployment starts at «Paso 18», so it offers no choice.
+    expect(groupings).toHaveLength(2);
+
+    expect(sent.map((one) => [one.kind, one.typed_label, one.station, one.camera])).toEqual([
+      ['Station', 'Norte', 's6', null],
+      ['Station', 'Quebrada Honda', 's6', null],
+    ]);
+  });
+
+  it('gives one choice to the groupings that share a name, until she goes back', () => {
+    const groupings = groupingsOf(
+      {
+        // A camera written like a station takes its own choice.
+        ...preview([written(null, 'Norte')]),
+        stations: [
+          { ...named('Norte'), station: 's1', proposed_new: false },
+          named('Norte', 'Alto'),
+          named('Alto'),
+          named('Bajo'),
+        ],
+      },
+      [],
+      [],
+      [],
+    );
+    const [, norte, both, alto] = groupings as [Grouped, Grouped, Grouped, Grouped];
+
+    const chosen = withChoice(groupings, new Map(), alto, 's6');
+
+    expect(new Map(chosen)).toEqual(
+      new Map([
+        [norte.key, 's6'],
+        [both.key, 's6'],
+        [alto.key, 's6'],
+      ]),
+    );
+    // «Nueva» is what PACHA proposes for this one, and not for the one that joins a station.
+    expect(withChoice(groupings, chosen, both, KEEP_NEW).size).toBe(0);
+    expect(withChoice(groupings, chosen, norte, KEEP_NEW).get(alto.key)).toBe(KEEP_NEW);
   });
 
   it('offers a joined one that the lists lack, so the choice never shows empty', () => {

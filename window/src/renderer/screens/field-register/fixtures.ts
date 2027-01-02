@@ -21,6 +21,7 @@ export const COLLEAGUE = '10000000-0000-4000-8000-000000000002';
 export const ID = {
   cam22: '20000000-0000-4000-8000-000000000022',
   cam31: '20000000-0000-4000-8000-000000000031',
+  cam40: '20000000-0000-4000-8000-000000000040',
   st06: '30000000-0000-4000-8000-000000000006',
   clean: '40000000-0000-4000-8000-000000000001',
   far: '40000000-0000-4000-8000-000000000002',
@@ -93,6 +94,7 @@ function built(
   station: string,
   doubts: Schemas['ImportDoubt'][] = [],
 ): Schemas['BuiltDeployment'] {
+  const held = camera === 'CAM 40' ? ID.cam40 : ID.cam22;
   return {
     built_deployment: id,
     camera_label: camera,
@@ -101,10 +103,11 @@ function built(
     end: '2025-07-02T10:00:00-05:00',
     visits:
       doubts.length > 0
-        ? [visit({ action: 'placement', moment: '2025-02-27T09:00:00-05:00' })]
+        ? [visit({ camera: held, action: 'placement', moment: '2025-02-27T09:00:00-05:00' })]
         : [
-            visit({ action: 'placement', moment: '2025-02-27T09:00:00-05:00' }),
+            visit({ camera: held, action: 'placement', moment: '2025-02-27T09:00:00-05:00' }),
             visit({
+              camera: held,
               visit: ID.repeating,
               action: 'retrieval',
               moment: '2025-07-02T10:00:00-05:00',
@@ -129,12 +132,29 @@ export const PREVIEW: Schemas['ImportPreview'] = {
     built(ID.far, 'CAM 40', 'Loma Verde', [FAR_DOUBT]),
   ],
   cameras: [
-    { camera: ID.cam22, proposed_new: false, spellings: ['CAM 22', 'CAMCT22'] },
-    { camera: null, proposed_new: true, spellings: ['CAM 40'] },
+    {
+      camera: ID.cam22,
+      proposed_new: false,
+      spellings: ['CAM 22', 'CAMCT22'],
+      labels: ['CAM 22', 'PE 7'],
+    },
+    { camera: null, proposed_new: true, spellings: ['CAM 40'], labels: ['CAM 40'] },
   ],
   stations: [
-    { station: ID.st06, proposed_new: false, spellings: ['Rio Claro'], doubt: null },
-    { station: null, proposed_new: true, spellings: ['Bosque Alto'], doubt: null },
+    {
+      station: ID.st06,
+      proposed_new: false,
+      spellings: ['Rio Claro'],
+      labels: ['Rio Claro'],
+      doubt: null,
+    },
+    {
+      station: null,
+      proposed_new: true,
+      spellings: ['Bosque Alto'],
+      labels: ['Bosque Alto'],
+      doubt: null,
+    },
   ],
   cards: [],
 };

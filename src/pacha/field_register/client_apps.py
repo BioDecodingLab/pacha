@@ -7,10 +7,12 @@ entries hold coordinates (D-363, D-354). ``KeyringClientApp`` serves the registe
 ``CurrentClientApp`` gives the Epicollect adapter the app it signs in with: the folder's copy,
 which the last coordinator who connected or replaced the app wrote, and this computer's copy
 when the folder cannot be reached (row FR7-9 of docs/design/field-register.md).
+``follow_folder_app`` keeps that copy current after each update, without a read of the project.
 """
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Final, NoReturn, Protocol
 
@@ -20,6 +22,7 @@ from keyring.errors import KeyringError, PasswordDeleteError
 
 from pacha.field_register.ports import CoordinatorsFolder, SecretStore, SecureStoreError
 from pacha.shared_kernel.dtos import Position
+from pacha.shared_kernel.work import ThreadApart, WorkApart
 
 SERVICE: Final = "PACHA"
 """The name under which the secure store lists PACHA's secrets, as for the computer keys."""
@@ -191,6 +194,39 @@ class KeyringClientApp(SecretStore):
         return None if kept is None else ClientApp.from_bytes(kept.encode("utf-8"))
 
 
+def follow_folder_app(
+    store: KeyringClientApp, folder_now: Callable[[], "FolderClientApp"], apart: WorkApart
+) -> bool:
+    """Start taking the folder's client app into a secure store that keeps one (UC-13 V13.2).
+
+    Another coordinator replaces or disconnects the app, and this computer's secure store must
+    drop the old secret at its next update, before any read of the project. A computer that
+    keeps no app, such as a volunteer's, reads no folder. The folder lies in the cloud store,
+    so the read runs on a thread apart (D-1059).
+
+    Args:
+        store: This computer's secure store.
+        folder_now: Gives the coordinators' folder's app over the folders that this computer
+            reaches now. The core's thread calls it, since those folders follow from a file that
+            only it reads (D-1057).
+        apart: Runs the read on a thread of its own.
+
+    Returns:
+        Whether the read started.
+
+    Raises:
+        SecureStoreError: When this computer's secure store refuses to give the app.
+    """
+    if store.client_app() is None:
+        return False
+    apps = CurrentClientApp(store, folder_now())
+
+    def follow(_: ThreadApart) -> None:
+        apps.current()
+
+    return apart.run_apart("client app of the Epicollect5 project", follow)
+
+
 def _refuse(act: str, error: KeyringError) -> NoReturn:
     """Raise a refusal of the secure store, named by its act and keyring's error type only.
 
@@ -312,6 +348,10 @@ class CurrentClientApp:
     def current(self) -> ClientApp | None:
         """Give the client app that PACHA signs in with now.
 
+        The store takes the folder's app only while it still keeps the app of the moment the read
+        began. A coordinator may replace or disconnect the app while ``follow_folder_app`` reads
+        the folder, and the app she removed must not come back (UC-13 V13.2).
+
         Returns:
             The current app, or None when neither place keeps one.
 
@@ -319,12 +359,15 @@ class CurrentClientApp:
             SecureStoreError: When this computer's secure store refuses to give, keep or remove
                 the app; the local API answers it with 503 (row FREPI-14).
         """
+        before = self._store.client_app()
         try:
             shared = self._folder.client_app()
         except ConnectionError:
             return self._store.client_app()
-        if shared == self._store.client_app():
-            return shared
+        kept = self._store.client_app()
+        # Her change of the app during the read is newer than the folder's answer.
+        if shared == kept or kept != before:
+            return kept
         if shared is None:
             self._store.remove_secret()
             _LOG.info(

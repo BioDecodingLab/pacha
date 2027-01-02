@@ -28,7 +28,11 @@ from pacha.field_register.tables import (
     PeriodWithoutWorkRow,
     VisitRow,
 )
-from pacha.shared_kernel.enumerations import CameraEventKind, DeploymentState, VisitAction
+from pacha.shared_kernel.enumerations import (
+    CameraEventKind,
+    DeploymentState,
+    VisitAction,
+)
 from pacha.shared_kernel.files import Module, own_file_path
 from pacha.shared_kernel.identifiers import CardId, DeploymentId, StationId, VisitId
 from pacha.shared_kernel.record_files import FirstLine, write_record_file
@@ -343,21 +347,27 @@ def test_only_a_retrieval_that_found_the_camera_off_fails(
     assert periods == ({Interval(_at(PLACED), _at(RETRIEVED))} if failed else set())
 
 
-def test_entries_of_a_camera_that_pacha_knows_take_that_camera(tmp_path: Path) -> None:
+@pytest.mark.parametrize("registered", ["CAM 207", "CAMCT207", "CAM CT 207"])
+def test_entries_of_a_camera_that_pacha_knows_take_that_camera(
+    tmp_path: Path, registered: str
+) -> None:
     # Q1 to Q7 hold only while the camera is new to PACHA. Otherwise the deployment names the
-    # camera that PACHA knows (Q12), which keeps its one registration.
+    # camera that PACHA knows (Q12), by owner and number (D-620), with its one registration.
     with RegisterWorld.open(tmp_path) as world:
-        known = world.camera("CAM 207")
-        _register(world)
-        cameras = world.rows(CameraRow, CameraRow.identifier == "CAM 207")
-        registered = world.rows(
+        known = world.camera(registered)
+        surveys = frozenset({world.survey()})
+        station = world.station_of(world.deployment(world.camera("CAM 301"), surveys))
+        _register_at(world, station)
+        cameras = world.rows(CameraRow, CameraRow.identifier != "CAM 301")
+        registrations = world.rows(
             CameraEventRow,
             CameraEventRow.kind == CameraEventKind.REGISTERED.value,
             CameraEventRow.camera == str(known),
         )
         assert [row.id for row in cameras] == [str(known)]
-        assert len(registered) == 1
-        assert _deployment(world).camera == str(known)
+        assert len(registrations) == 1
+        (deployment,) = world.rows(DeploymentRow, DeploymentRow.camera == str(known))
+        assert deployment.code.endswith("2026-02-27")
 
 
 def test_a_deleted_camera_with_the_label_leaves_the_entries_a_new_camera(tmp_path: Path) -> None:

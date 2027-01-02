@@ -358,7 +358,7 @@ describe('UC-13 V9 and V6: the preview and its confirmation', WALK, () => {
     await readFile(user);
     const preview = await previewDialog();
     await user.click(within(preview).getByRole('radio', { name: choice }));
-    const help = within(preview).queryByText('Se une a la estación de la lista con ese nombre.');
+    const help = within(preview).queryByText('Se une a la estación con ese nombre.');
     expect(help !== null).toBe(!accepted);
 
     await press(user, preview, 'Confirmar 2 despliegues');
@@ -389,10 +389,67 @@ describe('UC-13 V9 and V6: the preview and its confirmation', WALK, () => {
     ]);
   });
 
-  it('lets her move a spelling that the preview joined to the wrong camera', async () => {
+  // «Sur» is listed. One «Norte» joins it from 20 m, and another, 2 km away, is new.
+  const norte = (station: string | null, ...spellings: string[]) => ({
+    station,
+    proposed_new: station === null,
+    spellings,
+    labels: spellings,
+    doubt: null,
+  });
+  const twoStations = async (
+    ...stations: Schemas['StationGrouping'][]
+  ): Promise<{ api: FakeLocalApi; user: User; preview: HTMLElement }> => {
+    const place = { ...DETAIL.place, code: 'Sur' };
+    const api = registerApi()
+      .answer('/field_register/get_import_preview', ok({ ...PREVIEW, stations }))
+      .answer(
+        '/field_register/list_deployments',
+        ok([HELD, { ...HELD, deployment: ID.other, station: ID.far, place }]),
+      );
+    const { user } = open(api);
+    await readFile(user);
+    const preview = await previewDialog();
+    await user.click(within(preview).getByText('Ver y corregir cada agrupación'));
+    return { api, user, preview };
+  };
+
+  it('moves together two groupings of one typed name, and shows both moved (UC-13 V9.3)', async () => {
+    const { api, user, preview } = await twoStations(norte(ID.far, 'Norte'), norte(null, 'Norte'));
+    const selects = within(preview).getAllByRole('combobox', { name: 'Norte' });
+    const [proposed] = selects as [HTMLElement, HTMLElement];
+
+    await user.click(proposed);
+    await user.click(await screen.findByRole('option', { name: 'ST06' }));
+
+    for (const select of selects) {
+      expect(select).toHaveTextContent('ST06');
+    }
+    await press(user, preview, /no tienen dudas/);
+    expect((await confirmed(api))?.grouping_corrections).toMatchObject([
+      { typed_label: 'Norte', station: ID.st06 },
+      { typed_label: 'Norte', station: ID.st06 },
+    ]);
+  });
+
+  it('shows «new» in a grouping that takes it through a shared name', async () => {
+    const { user, preview } = await twoStations(
+      norte(ID.st06, 'Norte'),
+      norte(ID.far, 'Norte', 'Sur'),
+    );
+
+    await choose(user, 'Norte', 'Confirmar como nueva');
+
+    expect(within(preview).getByRole('combobox', { name: 'Norte, Sur' })).toHaveTextContent(
+      'Confirmar como nueva',
+    );
+  });
+
+  it('lets her move a camera that the preview joined to the wrong one', async () => {
     const api = registerApi().answer(
       '/field_register/get_import_preview',
-      previewOf(CLEAN, { ...CLEAN, built_deployment: ID.far, camera_label: 'CAMCT22' }),
+      // «PE 7» is a spelling of CAM 22 that an earlier import kept, and «CAMCT22» reads as CAM 22.
+      previewOf(CLEAN, { ...CLEAN, built_deployment: ID.far, camera_label: 'PE 7' }),
     );
     const { user } = open(api);
     await readFile(user);
@@ -404,7 +461,7 @@ describe('UC-13 V9 and V6: the preview and its confirmation', WALK, () => {
 
     expect((await confirmed(api))?.grouping_corrections).toMatchObject([
       { typed_label: 'CAM 22', camera: ID.cam31 },
-      { typed_label: 'CAMCT22', camera: ID.cam31 },
+      { typed_label: 'PE 7', camera: ID.cam31 },
     ]);
   });
 
@@ -464,7 +521,7 @@ describe('UC-13 V9 and V6: the preview and its confirmation', WALK, () => {
       ok({
         ...PREVIEW,
         deployments: [{ ...clean, camera_label: '' } as Schemas['BuiltDeployment']],
-        cameras: [{ camera: null, proposed_new: true, spellings: [''] }],
+        cameras: [{ camera: null, proposed_new: true, spellings: [''], labels: [''] }],
       }),
     );
     const { user } = open(api);
@@ -570,30 +627,9 @@ describe('UC-13 E11: entries registered on another computer', WALK, () => {
   });
 
   it('names only the deployment that is held, by the camera that the register holds now', async () => {
-    const [clean, far] = PREVIEW.deployments as [
-      Schemas['BuiltDeployment'],
-      Schemas['BuiltDeployment'],
-    ];
     const api = conflicting().answer(
       '/field_register/get_import_preview',
-      ok({
-        ...PREVIEW,
-        deployments: [
-          { ...clean, visits: [visit({ camera: ID.other })] },
-          { ...far, doubts: [] },
-        ],
-        stations: [
-          ...PREVIEW.stations,
-          { station: ID.far, proposed_new: false, spellings: ['Loma Verde'], doubt: null },
-        ],
-      }),
-    );
-    // Only the station Rio Claro holds a registration.
-    answerWhen(
-      api,
-      '/field_register/get_existing_registration',
-      (input) => input['station'] !== ID.st06,
-      ok(null),
+      previewOf({ ...CLEAN, visits: [visit({ camera: ID.other })] }, { ...FAR, doubts: [] }),
     );
 
     const { user, shown } = await conflictDialog(api);
@@ -691,36 +727,31 @@ describe('UC-13 E11: entries registered on another computer', WALK, () => {
     ]);
   });
 
-  it('names no deployment at a station that the lists read again still lack', async () => {
+  // The other computer may record the station under the first name typed, or number its code.
+  it.each([
+    ['another name', 'Rio Klaro', 'Rio Claro'],
+    ['a numbered code', 'Rio Claro', 'Rio Claro-2'],
+  ])('names a deployment that another computer recorded under %s', async (_, typed, code) => {
     const api = conflicting().answer(
       '/field_register/get_import_preview',
-      previewOf(CLEAN, { ...FAR, station_label: 'Quebrada', doubts: [] }),
+      previewOf({ ...CLEAN, camera_label: 'CAM 31', station_label: typed }),
     );
-
-    const { shown } = await conflictDialog(api);
-
-    expect(shown).toHaveTextContent('CAM 22 · Rio Claro');
-    expect(shown).not.toHaveTextContent('Quebrada');
-  });
-
-  it('finds a station that another computer registered since the preview', async () => {
-    const api = conflicting().answer(
-      '/field_register/get_import_preview',
-      previewOf({ ...CLEAN, station_label: 'ST07' }),
+    const theirs = { ...HELD, camera: ID.cam31, station: ID.far, place: { ...DETAIL.place, code } };
+    answerWhen(
+      api,
+      '/field_register/get_existing_registration',
+      (input) => input['station'] !== ID.far,
+      ok(null),
     );
     const { user } = open(api);
     await readFile(user);
     const preview = await dialog(/1 despliegue/);
-    const place = { ...DETAIL.place, code: 'ST07' };
-    api.answer('/field_register/list_deployments', ok([{ ...HELD, station: ID.far, place }]));
+    api.answer('/field_register/list_deployments', ok([HELD, theirs]));
 
     await press(user, preview, /no tienen dudas/);
 
     const shown = await dialog('Estas entradas ya están registradas');
-    expect(shown).toHaveTextContent('CAM 22 · ST07 · 27 feb 2025: Nora S. las registró');
-    expect(inputsOf(api, '/field_register/get_existing_registration')).toMatchObject([
-      { station: ID.far },
-    ]);
+    expect(shown).toHaveTextContent(`CAM 31 · ${typed} · 27 feb 2025: Nora S. las registró`);
   });
 
   it.each<[string, Partial<Built>, (api: FakeLocalApi) => unknown]>([
@@ -729,15 +760,18 @@ describe('UC-13 E11: entries registered on another computer', WALK, () => {
       { camera_label: 'CAM 31' },
       (api) =>
         answerWhen(
-          api,
+          api.answer(
+            '/field_register/list_deployments',
+            ok([HELD, { ...HELD, deployment: ID.other, camera: ID.cam31 }]),
+          ),
           '/field_register/get_existing_registration',
           (input) => input['camera'] === ID.cam31,
           refused(503),
         ),
     ],
     [
-      'it stands at a new station and a list cannot be read again',
-      { station_label: 'Quebrada' },
+      'its camera is new and a list cannot be read again',
+      { camera_label: 'CAM 40', visits: FAR.visits },
       (api) => api.answer('/field_register/list_cameras', refused(503)),
     ],
   ])('names beside a held deployment one that may be held, since %s', async (_, patch, fail) => {
@@ -1954,7 +1988,7 @@ describe('UC-13 E14.1: a missing retrieval, and the fixes that PACHA can take', 
 
     await user.click(within(preview).getByRole('radio', { name: 'No aceptar el arreglo' }));
 
-    expect(within(preview).queryByText(/Se une a la estación de la lista/)).toBeNull();
+    expect(within(preview).queryByText(/Se une a la estación con ese nombre/)).toBeNull();
   });
 
   it('says why the core keeps the camera of a recorded deployment', async () => {

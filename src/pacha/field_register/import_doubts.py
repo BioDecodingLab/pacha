@@ -25,15 +25,19 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 
 from pacha.field_register.domain import Entry, Station
 from pacha.field_register.entries import entry_order, shown_deployment, visit_moment
-from pacha.field_register.import_views import StationJoinLimits, place_at_station
+from pacha.field_register.import_views import (
+    StationJoinLimits,
+    StationPoint,
+    place_at_station,
+)
 from pacha.field_register.imports import PLAN_NAMESPACE, PlannedDeployment, planned_id
 from pacha.field_register.rules import distance_km
 from pacha.shared_kernel.dtos import Period, Position
 from pacha.shared_kernel.enumerations import DoubtKind, VisitAction
 from pacha.shared_kernel.identifiers import DeploymentId, ImportDoubtId, StationId
 
-type Place = StationId | str
-"""Where an entry stands: the listed station it joins, or else the station name it types."""
+type Place = StationId
+"""Where an entry stands: the listed station it joins, or else the new one that it proposes."""
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -179,6 +183,27 @@ def swapped_in_id(entry: str) -> DeploymentId:
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
+class ProposedStation:
+    """A new station that the import proposes, named by its first entry (D-620).
+
+    Attributes:
+        id: The identifier that the same first entry always gives.
+        code: The station name that its first entry types.
+        position: The GPS reading of its first entry that has one.
+        altitude_metres: Its first entry's altitude, or else that of the entry that gave the
+            point.
+        far_from: The station of its name from whose point it lies beyond reach, which makes
+            each deployment that starts at it a doubt (UC-13 V9.2); None for any other.
+    """
+
+    id: StationId
+    code: str
+    position: Position | None
+    altitude_metres: float | None = None
+    far_from: StationPoint | None = None
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
 class WalkPlaces:
     """What the walk needs to tell where an entry stands.
 
@@ -186,20 +211,86 @@ class WalkPlaces:
         stations: The stations of PACHA's list.
         limits: The organisation's two limits of UC-13 V9.2; a move within the second stays at
             its station (UC-13 E14.1).
+        proposed: The new station that each entry joining no listed one proposes, by the
+            entry's identifier (``proposed_stations``).
     """
 
     stations: Sequence[Station]
     limits: StationJoinLimits
+    proposed: Mapping[str, ProposedStation]
 
     def of(self, entry: Entry) -> Place:
         """Give the place of an entry, as the preview's station groupings place it (D-620)."""
         found = place_at_station(entry.station_name, entry.gps_reading, self.stations, self.limits)
-        return found.station or entry.station_name.strip()
+        # Every entry that joins no listed station has its proposal.
+        return found.station or self.proposed[entry.identifier].id
 
     def point_of(self, place: Place, entry: Entry) -> Position | None:
-        """Give the point of a place: its listed station's, or else the entry's reading."""
-        listed = next((s for s in self.stations if s.id == place), None)
-        return entry.gps_reading if listed is None else listed.position
+        """Give the point of a place: its station's, or else the entry's reading."""
+        stations = itertools.chain[StationPoint](self.stations, self.proposed.values())
+        found = next((s for s in stations if s.id == place), None)
+        return entry.gps_reading if found is None else found.position
+
+
+def proposed_stations(
+    entries: Collection[Entry],
+    utc_offset: dt.timedelta,
+    listed: Sequence[StationPoint],
+    limits: StationJoinLimits,
+) -> dict[str, ProposedStation]:
+    """Give the new station that each entry joining no listed one proposes (D-620).
+
+    A first import finds no listed station, so the rule that joins an entry to a listed one also
+    joins it to a station that an earlier entry proposed. The entries go in their visits' order,
+    so the first one at a place names the station. A station whose first entry has no reading
+    takes the point of the next one that has it, since without a point every later entry of the
+    name would join it at any distance.
+
+    Args:
+        entries: The entries of the import.
+        utc_offset: The offset of the import's deployments from UTC.
+        listed: The stations of PACHA's list.
+        limits: The organisation's two limits of UC-13 V9.2.
+
+    Returns:
+        The proposed station of each such entry, by its Epicollect identifier.
+
+    Example:
+        «Rio Claro» and «Rio Klaro», typed 20 m apart, propose one station, «Rio Claro».
+    """
+    proposed: dict[StationId, ProposedStation] = {}
+    found: dict[str, StationId] = {}
+    for entry in sorted(entries, key=lambda e: entry_order(e, utc_offset)):
+        name, reading = entry.station_name.strip(), entry.gps_reading
+        in_list = place_at_station(name, reading, listed, limits)
+        if in_list.station is not None:
+            continue
+        join = place_at_station(name, reading, tuple(proposed.values()), limits)
+        if join.station is None:
+            named = in_list.far_from or join.far_from
+            # A refused doubt puts a deployment at the station of the name, so the new station
+            # keeps the one that is itself far from no station of that name.
+            if isinstance(named, ProposedStation):
+                named = named.far_from or named
+            station = ProposedStation(
+                id=StationId(uuid.uuid5(PLAN_NAMESPACE, f"station|{entry.identifier}")),
+                code=name,
+                position=reading,
+                altitude_metres=entry.altitude_metres,
+                far_from=named,
+            )
+        else:
+            station = proposed[join.station]
+            if station.position is None and reading is not None:
+                altitude = station.altitude_metres
+                station = dataclasses.replace(
+                    station,
+                    position=reading,
+                    altitude_metres=entry.altitude_metres if altitude is None else altitude,
+                )
+        proposed[station.id] = station
+        found[entry.identifier] = station.id
+    return {entry: proposed[station_id] for entry, station_id in found.items()}
 
 
 def entry_doubt_id(kind: DoubtKind, deployment: DeploymentId, entry: str | None) -> ImportDoubtId:

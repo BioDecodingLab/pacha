@@ -5,6 +5,7 @@ the same station, and her resolution of a doubt may name a camera that takes vis
 (UC-13 E14.1, D-613, D-649, D-652).
 """
 
+import dataclasses
 import datetime as dt
 import uuid
 from pathlib import Path
@@ -25,6 +26,7 @@ from pacha.shared_kernel.enumerations import (
     DeploymentState,
     DoubtKind,
     EndCause,
+    GroupingKind,
     VisitAction,
 )
 from pacha.shared_kernel.errors import UnknownIdentifierError
@@ -38,6 +40,7 @@ from tests.support.import_confirmation import (
     codes_of,
     confirm,
     deployment_of,
+    grouping_correction,
     recorded_of,
     shown_of,
     visits_of,
@@ -300,6 +303,38 @@ def test_an_entry_without_a_label_goes_among_the_named_cameras_visits(tmp_path: 
             VisitAction.PLACEMENT,
             VisitAction.REVISION,
         ]
+
+
+@pytest.mark.parametrize("typed_as", ["CAMCT5", "CAM  5"])
+def test_a_camera_named_for_an_entry_without_a_label_joins_its_grouping(
+    tmp_path: Path, typed_as: str
+) -> None:
+    # Her correction names the typed text, which the register reads as «CAM 5», and she names
+    # CAM 77 for the visit without a label, so all three visits are CAM 77's (D-620). The form
+    # with two spaces sorts before «CAM 5», so it would take that label's place if it counted.
+    with RegisterWorld.open(tmp_path) as world:
+        connected(world)
+        camera = world.camera("CAM 77")
+        for number, action, when, label in (
+            (1, VisitAction.PLACEMENT, PLACED, "CAM 5"),
+            (2, VisitAction.REVISION, REVISED, ""),
+            (3, VisitAction.RETRIEVAL, REVISED + dt.timedelta(days=9), "CAM 5"),
+        ):
+            found = visit_entry(number, action, when, camera=label)
+            typed = typed_as if label else None
+            world.epicollect.add(dataclasses.replace(found, camera_typed=typed))
+        grouping = grouping_correction(GroupingKind.CAMERA, typed_as, camera=camera)
+        shown = shown_of(world)
+
+        confirm_answers(
+            world,
+            shown,
+            {DoubtKind.ENTRY_WITHOUT_CAMERA_LABEL: (camera, None)},
+            corrections=(grouping,),
+        )
+
+        (row,) = world.rows(DeploymentRow)
+        assert len(visits_of(world, DeploymentId(uuid.UUID(row.id)))) == 3
 
 
 def test_a_named_camera_that_gives_an_unseen_doubt_is_refused(tmp_path: Path) -> None:

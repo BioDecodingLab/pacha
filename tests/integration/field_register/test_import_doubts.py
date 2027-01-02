@@ -143,12 +143,29 @@ def test_a_relocation_29_m_away_starts_the_next_deployment_without_a_doubt(
 def test_a_visit_away_from_its_deployment_shows_where_the_camera_stands(tmp_path: Path) -> None:
     # CAM 301 is placed at ST41 and again at ST43 with no retrieval between. A revision at ST41
     # afterwards shows the camera at two places, and one at ST44 a visit without its deployment.
+    # ST43 lies 1 km and ST44 2 km from ST41, since a reading within 30 m of a station joins it.
     with RegisterWorld.open(tmp_path) as world:
         connected(world)
         _at(world, 76, VisitAction.PLACEMENT, typed_time(2026, 3, 2, 9, 0))
-        _at(world, 77, VisitAction.PLACEMENT, typed_time(2026, 5, 2, 9, 0), station="ST43")
+        placed_apart = typed_time(2026, 5, 2, 9, 0)
+        _at(
+            world,
+            77,
+            VisitAction.PLACEMENT,
+            placed_apart,
+            station="ST43",
+            reading=_north_of_here(1_000),
+        )
         back = _at(world, 78, VisitAction.REVISION, typed_time(2026, 5, 10, 9, 0))
-        away = _at(world, 79, VisitAction.REVISION, typed_time(2026, 5, 20, 9, 0), station="ST44")
+        seen_apart = typed_time(2026, 5, 20, 9, 0)
+        away = _at(
+            world,
+            79,
+            VisitAction.REVISION,
+            seen_apart,
+            station="ST44",
+            reading=_north_of_here(2_000),
+        )
         first, second = _shown(world)
         assert _marks(first.doubts) == [(DoubtKind.MISSING_RETRIEVAL, None)]
         assert _marks(second.doubts) == [

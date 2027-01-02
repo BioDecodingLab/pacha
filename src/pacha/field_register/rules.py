@@ -71,6 +71,8 @@ _ORIGIN_OF_ACTION: Final = {
 def unique_code(code: str, taken: Collection[str]) -> str:
     """Give a code that no other item holds, adding «-2», «-3» and so on when it is taken.
 
+    Codes compare without case, since a person reads «RIO CLARO» and «Rio Claro» as one code.
+
     Args:
         code: The code that the rule proposes.
         taken: The codes that other items already hold.
@@ -78,10 +80,11 @@ def unique_code(code: str, taken: Collection[str]) -> str:
     Returns:
         The code itself when it is free, or the first numbered form that is.
     """
-    if code not in taken:
+    held = {one.casefold() for one in taken}
+    if code.casefold() not in held:
         return code
     number = 2
-    while f"{code}-{number}" in taken:
+    while f"{code}-{number}".casefold() in held:
         number += 1
     return f"{code}-{number}"
 

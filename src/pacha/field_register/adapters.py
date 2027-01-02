@@ -21,7 +21,7 @@ from pacha.field_register.client_apps import (
     FolderFiles,
     KeyringClientApp,
 )
-from pacha.field_register.domain import MappedQuestion, Station, Survey
+from pacha.field_register.domain import MappedQuestion, Station, Survey, read_camera_label
 from pacha.field_register.epicollect import EPICOLLECT_SERVER, EpicollectProject, EpicollectServer
 from pacha.field_register.epicollect_replies import SavedMapping
 from pacha.field_register.records import entity_of
@@ -102,14 +102,16 @@ class OwnFileReads:
             camera: The camera.
 
         Returns:
-            The labels; none for a camera that the register lacks.
+            The labels, each read by its owner and number as an entry's camera is (D-620); none
+            for a camera that the register lacks.
         """
         with self._own.bound():
             found = CameraRow.get_or_none(CameraRow.id == str(camera))
             spellings = CameraSpellingRow.select().where(CameraSpellingRow.camera == str(camera))
             # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
             labels = {str(row.text) for row in spellings}
-        return labels if found is None else labels | {str(found.identifier)}
+        labels = labels if found is None else labels | {str(found.identifier)}
+        return {read_camera_label(label) for label in labels}
 
 
 class AnnotationWork:
