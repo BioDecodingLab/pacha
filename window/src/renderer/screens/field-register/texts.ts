@@ -191,7 +191,7 @@ export const TEXTS = {
     restore: 'Restaurar la cámara borrada',
     asNew: 'Confirmar como nueva',
     listed: 'Emparejar con una de las listas',
-    listedHelp: 'Se une a la estación de la lista con ese nombre.',
+    listedHelp: 'Se une a la estación con ese nombre.',
     accept: 'Aceptar el arreglo',
     refuse: 'No aceptar el arreglo',
     endDate: 'Fecha del retiro',

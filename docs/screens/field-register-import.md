@@ -42,7 +42,7 @@ The following table gives each state of the tab, the flow of UC-13 it serves and
 | The changed answers, one choice for each that Epicollect changed | V14 | `list_visit_answer_changes` |
 | The rebuilt deployments, before and after | V14, V16 | `list_deployment_rebuilds`, `get_deployment`, `confirm_visit_changes` |
 | The preview with its visits, doubts, typed values and groupings | V9, E14 | `get_import_preview`, `list_cameras`, `list_deployments`, `list_deleted_cameras`, `confirm_import` |
-| Who confirmed the same entries | E11 | `get_existing_registration`, `get_person` |
+| Who confirmed the same entries | E11 | `list_cameras`, `list_deployments`, `get_existing_registration`, `get_person` |
 | The entries that are no longer in Epicollect | V16 | `list_visits_deleted_in_epicollect`, `list_cameras`, `list_deployments`, `get_deployment`, then the rebuild above |
 | The lists of cameras, stations and cards for the form | V15 | `get_form_lists` |
 
@@ -58,9 +58,11 @@ An import takes the following steps, from a file or from the project:
 2. A dialog shows each new, renamed or missing question, and she leaves each one unmatched or matches it. The mapping needs the action, the date and time, and the camera. After the dialog, the page opens by itself only when the core refuses the preview, or when a renamed question carried one of those three in the computer's copy of the mapping. One renamed question is enough, even when another still carries its datum, such as the date beside the time.
 3. For each answer that Epicollect changed, she takes it or keeps PACHA's. PACHA keeps her correction to any other answer. She then confirms the rebuilt deployments ([D-656](../decisions.md#phase-2-requirements-september-to-november-2026)).
 4. The preview shows each deployment with its visits, each doubt with its fix, each value typed by hand and each grouping of a camera or station. She corrects any grouping and may leave a deployment out, then «Confirmar» records the rest.
-5. A refusal because another computer recorded the same entries names each recorded deployment, who recorded it and when, and records none twice (E11). «Volver a leer» reads again with those deployments left out.
+5. A refusal because another computer recorded the same entries names each recorded deployment, who recorded it and when, and records none twice (E11). The page asks at every station where the register holds the camera, since the other computer may have recorded the station under another name or code. «Volver a leer» reads again with those deployments left out.
 
-A confirmation sends the correction of a camera only for a spelling that its deployments carry, so a deleted camera comes back only with a confirmed deployment ([D-789](../decisions.md#phase-2-requirements-september-to-november-2026)). The confirmation sends every correction of a station, because a moved camera can keep the station of a deployment that she leaves out (V9.3). A station's correction records nothing by itself ([D-363](../decisions.md#phase-2-requirements-september-to-november-2026)). Each search or file starts the import afresh, from the time zone of the last one (V6.1, V9.1).
+A confirmation sends the correction of a camera only for a label that its deployments carry, which is the camera as the register reads it ([D-620](../decisions.md#phase-2-requirements-september-to-november-2026)), so a deleted camera comes back only with a confirmed deployment ([D-789](../decisions.md#phase-2-requirements-september-to-november-2026)). The confirmation sends every correction of a station, because a moved camera can keep the station of a deployment that she leaves out (V9.3). A station's correction records nothing by itself ([D-363](../decisions.md#phase-2-requirements-september-to-november-2026)). Each search or file starts the import afresh, from the time zone of the last one (V6.1, V9.1).
+
+The page offers a station's choice only where a grouping holds a name typed where a new deployment starts without a `NewStationFarFromName` doubt, and the choice sends those names alone (V9.3). Groupings that share such a name take one choice, because a correction applies to every deployment typed with it. Going back to PACHA's proposal for one of them returns each to its own.
 
 A deployment with an open doubt waits for her answer. A missing retrieval needs a date (E14.1). A recorded deployment that holds media may end at its last photo with a confirmed time instead.
 
@@ -136,5 +138,6 @@ The following points wait for work outside this screen:
 - **The saved mapping.** An operation that reads it would let any computer save a changed mapping. Without that operation, a file cannot show a match that another computer added, so a save from an older copy drops that match.
 - **A first import without proof.** When a mapping was saved but never used, and its matched questions all come after the unmatched ones, the screen takes a file for a first import. The same operation would close this gap.
 - **A visit typed before its entry.** An import can register again a visit that she typed while Epicollect did not answer, or whose entry arrived later. `confirm_import` compares entries by their identifier only, so the core should also compare the camera, station, day and action of each visit (UC-13 E15, [D-654](../decisions.md#phase-2-requirements-september-to-november-2026)).
+- **Two groupings of one name.** She cannot part two groupings that share a typed name, because a correction names the typed text alone (UC-13 V9.3).
 - **The computer of E11.** `get_existing_registration` names who and when, and no computer.
 - **Registered entries.** The screen does not call `list_registered_entries`, because it never holds an entry's identifier. `get_existing_registration` answers E11 and E15.

@@ -318,9 +318,14 @@ export interface Grouped {
   readonly kind: 'Camera' | 'Station';
   readonly key: string;
   readonly spellings: readonly string[];
+  /**
+   * The names that its correction sends: a camera as the register reads it (D-620), or the
+   * station names typed where a new deployment starts without a far-station doubt.
+   */
+  readonly labels: readonly string[];
   /** The listed camera or station that the preview joins, or undefined for a new one. */
   readonly joined: string | undefined;
-  /** The deleted camera whose identifier one spelling is, which PACHA offers to restore. */
+  /** The deleted camera whose identifier one spelling or label is, which PACHA offers to restore. */
   readonly restorable: string | undefined;
   readonly options: readonly Listed[];
   /** Whether she may record the spellings as new, apart from the listed one. */
@@ -333,6 +338,7 @@ function grouped(
   joined: string | null,
   listed: readonly Listed[],
   deleted: readonly Listed[],
+  labels: readonly string[] = spellings,
 ): Grouped[] {
   // An entry without a label names no camera, and the core would record its empty text as a
   // spelling, which every later entry without a label would then join.
@@ -341,6 +347,8 @@ function grouped(
     return [];
   }
   const found = listed.find((one) => one.id === joined);
+  // The register may list the camera as the team typed it or as it reads the label (D-620).
+  const names = [...written, ...labels];
   const options =
     joined === null || found !== undefined
       ? listed
@@ -348,14 +356,15 @@ function grouped(
   return [
     {
       kind,
-      key: `${kind}:${written.join()}`,
+      // Two groupings may share a spelling, so the station or camera tells them apart.
+      key: `${kind}:${joined ?? KEEP_NEW}:${written.join()}`,
       spellings: written,
+      labels,
       joined: joined ?? undefined,
-      restorable:
-        joined === null ? deleted.find((one) => written.includes(one.name))?.id : undefined,
+      restorable: joined === null ? deleted.find((one) => names.includes(one.name))?.id : undefined,
       options,
       // A second camera with the identifier of a listed one would make the two indistinct.
-      mayBeNew: found === undefined || !written.includes(found.name),
+      mayBeNew: found === undefined || !names.includes(found.name),
     },
   ];
 }
@@ -363,7 +372,9 @@ function grouped(
 /**
  * Gives the groupings of the preview that she may correct (UC-13 V9.3, D-647, D-789).
  *
- * A station with a doubt is left to the doubt's own choice.
+ * A station grouping offers a choice only where it names a station typed where a new deployment
+ * starts without a far-station doubt, since the import reads a deployment's station from its
+ * first visit alone and the doubt has its own choice.
  *
  * @param preview - The preview.
  * @param cameras - The cameras of the register.
@@ -379,10 +390,12 @@ export function groupingsOf(
 ): readonly Grouped[] {
   return [
     ...preview.cameras.flatMap((one) =>
-      grouped('Camera', one.spellings, one.camera, cameras, deleted),
+      grouped('Camera', one.spellings, one.camera, cameras, deleted, one.labels),
     ),
     ...preview.stations.flatMap((one) =>
-      one.doubt === null ? grouped('Station', one.spellings, one.station, stations, []) : [],
+      one.labels.length > 0
+        ? grouped('Station', one.spellings, one.station, stations, [], one.labels)
+        : [],
     ),
   ];
 }
@@ -398,11 +411,60 @@ export function choiceOf(grouping: Grouped, chosen: ReadonlyMap<string, string>)
   return chosen.get(grouping.key) ?? grouping.restorable ?? grouping.joined ?? KEEP_NEW;
 }
 
+// Each grouping that shares a name with this one, or with one that does, and this one itself.
+function sharing(grouping: Grouped, groupings: readonly Grouped[]): readonly Grouped[] {
+  const found = [grouping];
+  // The loop also visits the groupings that it appends.
+  for (const one of found) {
+    found.push(
+      ...groupings.filter(
+        (other) =>
+          !found.includes(other) &&
+          other.kind === one.kind &&
+          other.labels.some((label) => one.labels.includes(label)),
+      ),
+    );
+  }
+  return found;
+}
+
 /**
- * Writes her corrections of the groupings, one per spelling, since the core matches by spelling.
+ * Gives her choices once she has chosen a value for one grouping.
+ *
+ * Groupings that share a name take one choice, because the core applies a correction to every
+ * deployment typed with that name, so a grouping that kept its own value would move unseen.
+ * Going back to PACHA's proposal for one returns each of them to its own (UC-13 V9.3).
+ *
+ * @param groupings - The groupings that she can correct.
+ * @param chosen - Her choices by grouping until now.
+ * @param grouping - The grouping whose value she chose.
+ * @param value - A listed identifier, or `KEEP_NEW`.
+ * @returns Her choices by grouping.
+ */
+export function withChoice(
+  groupings: readonly Grouped[],
+  chosen: ReadonlyMap<string, string>,
+  grouping: Grouped,
+  value: string,
+): ReadonlyMap<string, string> {
+  const next = new Map(chosen);
+  const proposed = value === choiceOf(grouping, new Map());
+  for (const one of sharing(grouping, groupings)) {
+    if (proposed) {
+      next.delete(one.key);
+    } else {
+      next.set(one.key, value);
+    }
+  }
+  return next;
+}
+
+/**
+ * Writes her corrections of the groupings: one per camera label or station name, since the
+ * core matches by these.
  *
  * A grouping that stays as the preview shows it needs no correction. Of the cameras, only a
- * spelling that a confirmed deployment carries leaves, since the core restores each deleted
+ * label that a confirmed deployment carries leaves, since the core restores each deleted
  * camera that a correction names, and nothing may change for a deployment she leaves out (D-363,
  * D-789). Every correction of a station leaves, since alone it records nothing, and a move within
  * 30 m keeps the station of a deployment that she may leave out (UC-13 V9.3, E14.1).
@@ -426,8 +488,8 @@ export function correctionsOf(
     const listed = value === KEEP_NEW ? null : value;
     const used =
       grouping.kind === 'Station'
-        ? grouping.spellings
-        : grouping.spellings.filter((spelling) => cameras.has(spelling));
+        ? grouping.labels
+        : grouping.labels.filter((label) => cameras.has(label));
     return used.map((label) => ({
       kind: grouping.kind,
       typed_label: label,

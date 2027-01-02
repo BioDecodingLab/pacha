@@ -23,6 +23,7 @@ import {
   endsAtLastPhoto,
   type Grouped,
   groupingsOf,
+  withChoice,
   KEEP_NEW,
   type Listed,
   offsetSuffix,
@@ -126,7 +127,10 @@ function Grouping({
     <SelectField
       label={grouping.spellings.join(', ')}
       options={[
-        ...(grouping.mayBeNew ? [{ value: KEEP_NEW, label: TEXTS.preview.asNew }] : []),
+        // A grouping that shares a name may take «new» from another, and must then show it.
+        ...(grouping.mayBeNew || value === KEEP_NEW
+          ? [{ value: KEEP_NEW, label: TEXTS.preview.asNew }]
+          : []),
         ...(grouping.restorable === undefined
           ? []
           : [{ value: grouping.restorable, label: TEXTS.preview.restore }]),
@@ -198,7 +202,7 @@ export function PreviewDialog(props: PreviewDialogProps): ReactNode {
       grouping={grouping}
       value={choiceOf(grouping, chosen)}
       onChange={(value) => {
-        setChosen(new Map(chosen).set(grouping.key, value));
+        setChosen(withChoice(groupings, chosen, grouping, value));
       }}
     />
   );

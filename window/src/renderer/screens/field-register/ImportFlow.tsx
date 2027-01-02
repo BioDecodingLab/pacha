@@ -65,6 +65,8 @@ interface Register {
   readonly deleted: readonly Listed[];
   /** The deployments that the register already holds. */
   readonly recorded: ReadonlySet<string>;
+  /** The camera, when it still names one, and the station of each of those deployments. */
+  readonly held: readonly { readonly camera: string | null; readonly station: string }[];
   /** Whether a list could not be read, so a known name may show as new. */
   readonly listsFailed: boolean;
 }
@@ -227,6 +229,7 @@ export function ImportFlow({ member, source, onPage, onClose }: ImportFlowProps)
         .filter((offer) => !offer.needs_fix)
         .map(({ camera }) => ({ id: camera.camera, name: camera.identifier })),
       recorded: new Set(held.map((d) => d.deployment)),
+      held,
       listsFailed: [cameras, deployments, deleted].some((r) => r.outcome !== CallOutcome.Done),
     };
   };
@@ -408,40 +411,40 @@ export function ImportFlow({ member, source, onPage, onClose }: ImportFlowProps)
     }
   };
 
-  // Finds who registered an entry of one deployment, on the camera and station of now: the
-  // other computer has registered the new ones by then (UC-13 E11.1).
+  // Finds who registered an entry of one deployment (UC-13 E11.1). The other computer may have
+  // recorded its station under another name or a numbered code, so PACHA asks at each station
+  // where the register now holds that camera.
   const registrationOf = async (
     built: Built,
-    preview: Preview,
     register: Register,
     offset: number,
   ): Promise<Registration> => {
-    const station =
-      register.stations.find((one) => one.name === built.station_label)?.id ??
-      preview.stations.find((one) => one.spellings.includes(built.station_label))?.station;
-    if (station === undefined || station === null) {
-      // The lists are fresh, so a station that they still lack holds no registration.
-      return register.listsFailed ? 'unknown' : 'none';
-    }
-    const camera = register.cameras.find((one) => one.name === built.camera_label)?.id;
+    const listed = register.cameras.find((one) => one.name === built.camera_label)?.id;
     // A deployment may mix registered and new entries, so every visit is asked about (FRC-6).
     for (const visit of built.visits) {
-      const found = await api.call('/field_register/get_existing_registration', {
-        coordinator: member,
-        camera: camera ?? visit.camera,
-        station,
-        day: localDay(visit.moment, offset),
-        action: visit.action,
-      });
-      if (found.outcome !== CallOutcome.Done) {
-        return 'unknown';
-      }
-      const { registered_at: at, registered_by: by } = found.answer ?? {};
-      if (at && by) {
-        return { at, by };
+      const camera = listed ?? visit.camera;
+      const stations = new Set(
+        register.held.filter((one) => one.camera === camera).map((one) => one.station),
+      );
+      for (const station of stations) {
+        const found = await api.call('/field_register/get_existing_registration', {
+          coordinator: member,
+          camera,
+          station,
+          day: localDay(visit.moment, offset),
+          action: visit.action,
+        });
+        if (found.outcome !== CallOutcome.Done) {
+          return 'unknown';
+        }
+        const { registered_at: at, registered_by: by } = found.answer ?? {};
+        if (at && by) {
+          return { at, by };
+        }
       }
     }
-    return 'none';
+    // A list that could not be read may hide the camera or its station.
+    return register.listsFailed ? 'unknown' : 'none';
   };
 
   const nameOf = async (person: string): Promise<string> => {
@@ -455,16 +458,12 @@ export function ImportFlow({ member, source, onPage, onClose }: ImportFlowProps)
   };
 
   // Says who registered each entry that the core refused to record again (E11).
-  const explain = async (
-    deployments: readonly Built[],
-    preview: Preview,
-    offset: number,
-  ): Promise<void> => {
+  const explain = async (deployments: readonly Built[], offset: number): Promise<void> => {
     const register = await readRegister();
     const asked = await Promise.all(
       deployments.map(async (built) => ({
         built,
-        registration: await registrationOf(built, preview, register, offset),
+        registration: await registrationOf(built, register, offset),
       })),
     );
     const said = async (registration: Registration): Promise<string> => {
@@ -510,7 +509,7 @@ export function ImportFlow({ member, source, onPage, onClose }: ImportFlowProps)
     if (result.outcome === CallOutcome.Done) {
       onClose(TEXTS.preview.done(counted(deployments.length, 'despliegue', 'despliegues')));
     } else if (result.outcome === CallOutcome.Refused && result.refusal.status === 409) {
-      await explain(deployments, step.preview, source.choices.offset);
+      await explain(deployments, source.choices.offset);
     } else {
       const cause = isFault(result)
         ? faultCause(confirmation, deployments, step.recorded)

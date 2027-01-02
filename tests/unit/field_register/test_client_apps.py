@@ -21,10 +21,13 @@ from pacha.field_register.client_apps import (
     CurrentClientApp,
     FolderClientApp,
     KeyringClientApp,
+    follow_folder_app,
 )
 from pacha.field_register.ports import SecureStoreError
 from pacha.shared_kernel.dtos import Position
+from pacha.shared_kernel.work import ThreadApart
 from tests.support.epicollect_server import FakeFolderFiles
+from tests.support.media_upload import InlineApart
 from tests.support.synchronisation import InMemoryKeyring, keyring_without_a_backend
 
 OLD: Final = ClientApp("4012", "old-invented-secret")
@@ -190,3 +193,70 @@ def test_the_store_s_error_leaves_out_the_secret_that_keyring_s_message_quotes()
         KeyringClientApp(_QuotingKeyring()).keep_secret(NEW.client_id, NEW.client_secret)
 
     assert NEW.client_secret not in str(refused.value)
+
+
+@pytest.mark.parametrize("kept", [None, OLD], ids=["keeps-none", "keeps-the-old-app"])
+def test_only_a_computer_that_keeps_an_app_takes_the_folder_s_after_an_update(
+    places: Places, kept: ClientApp | None
+) -> None:
+    # A volunteer's computer keeps no app and opens no coordinators' folder (UC-13 V13.2).
+    if kept is not None:
+        places.store.keep_secret(kept.client_id, kept.client_secret)
+    places.folder.keep_secret(NEW.client_id, NEW.client_secret)
+
+    started = follow_folder_app(places.store, lambda: places.folder, InlineApart())
+
+    assert (started, places.store.client_app()) == (kept is not None, kept and NEW)
+
+
+class _ChangedWhileRead(FakeFolderFiles):
+    """A coordinators' folder during whose read she replaces or disconnects the app here."""
+
+    def __init__(self, change: Callable[[], None]) -> None:
+        super().__init__()
+        self._change = change
+
+    def read(self, name: str) -> bytes | None:
+        content = super().read(name)
+        self._change()
+        return content
+
+
+@pytest.mark.parametrize("replacement", [NEW, None], ids=["replaced", "disconnected"])
+def test_an_app_that_she_changes_while_the_folder_is_read_stays_changed(
+    replacement: ClientApp | None,
+) -> None:
+    store = KeyringClientApp(InMemoryKeyring())
+    store.keep_secret(OLD.client_id, OLD.client_secret)
+
+    def change() -> None:
+        if replacement is None:
+            store.remove_secret()
+        else:
+            store.replace_secret(replacement.client_id, replacement.client_secret)
+
+    files = _ChangedWhileRead(change)
+    files.write(CLIENT_APP_FILE, OLD.to_bytes())
+    folder = FolderClientApp(files)
+
+    shown = CurrentClientApp(store, folder).current()
+
+    assert (shown, store.client_app()) == (replacement, replacement)
+
+
+class _NeverRuns(InlineApart):
+    """A thread apart that takes the work and has not run it yet."""
+
+    def run_apart(self, name: str, work: Callable[[ThreadApart], None]) -> bool:
+        del name, work  # The test looks at the store before any thread runs the work.
+        return True
+
+
+def test_the_folder_is_read_on_the_thread_apart_and_not_before(places: Places) -> None:
+    # The folder lies in the cloud store, so the core's thread must not wait for it (D-1059).
+    places.store.keep_secret(OLD.client_id, OLD.client_secret)
+    places.folder.keep_secret(NEW.client_id, NEW.client_secret)
+
+    follow_folder_app(places.store, lambda: places.folder, _NeverRuns())
+
+    assert places.store.client_app() == OLD

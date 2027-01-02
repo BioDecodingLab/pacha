@@ -144,3 +144,18 @@ def station_code_of(world: RegisterWorld, station: StationId) -> str:
 
 def codes_of(world: RegisterWorld) -> list[str]:
     return sorted(row.code for row in world.rows(StationRow))
+
+
+def grouping_correction(
+    kind: GroupingKind, typed: str, *, camera: CameraId | None = None
+) -> GroupingCorrection:
+    """Give her correction of a typed text: to a camera, or else confirmed as new (UC-13 V9.3)."""
+    return GroupingCorrection(
+        typed_label=typed,
+        kind=kind,
+        station=None,
+        camera=camera,
+        memory_card=None,
+        confirmed_as_new=camera is None,
+        restore_deleted_camera=False,
+    )

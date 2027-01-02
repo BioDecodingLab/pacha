@@ -8,13 +8,14 @@ the tests read the log's trigger, start and files sent (UC-10 V1, D-565, D-583).
 import dataclasses
 import datetime as dt
 import sqlite3
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from pacha.field_register.adapters import ADAPTERS
-from pacha.field_register.client_apps import CLIENT_APP_FILE
+from pacha.field_register.client_apps import CLIENT_APP_FILE, ClientApp, KeyringClientApp
 from pacha.local_api import field_register_parts
 from pacha.shared_kernel.bus import RecordBus
 from pacha.synchronisation.ports import CloudStoreFullError
@@ -213,6 +214,37 @@ def test_the_removal_of_a_role_waits_for_a_full_store_as_an_act_of_the_reserve(
     assert response.status_code == 204, response.text
     assert waiting > 0
     assert waiting_later == 0
+
+
+def test_a_synchronisation_takes_the_client_app_that_another_coordinator_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replaced = ClientApp("4013", "another-invented-secret")
+    with epicollect_server() as server:
+        # The core reaches the local server in place of Epicollect5's own address.
+        local = dataclasses.replace(ADAPTERS, address=server.address)
+        monkeypatch.setattr(field_register_parts, "REGISTER_ADAPTERS", local)
+        with founded_core(tmp_path, monkeypatch) as founded:
+            founded.ask(
+                "connect_epicollect_project",
+                project_name=PROJECT,
+                client_id=CLIENT_ID,
+                client_secret=CLIENT_SECRET,
+            )
+            (path,) = [name for name in founded.store.files if name.endswith(CLIENT_APP_FILE)]
+            # Another coordinator's computer replaces the app in the coordinators' folder.
+            founded.store.write_file(path, replaced.to_bytes())
+            founded.call(
+                "/synchronisation/synchronise",
+                member=founded.founder,
+                trigger="Request",
+                scope="RecordsOnly",
+            )
+            # The read runs on a thread apart, so the test waits for the store to change.
+            deadline = time.monotonic() + 10
+            while KeyringClientApp().client_app() != replaced and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert KeyringClientApp().client_app() == replaced
 
 
 def test_a_disconnection_stands_while_the_store_is_silent_and_reaches_it_later(

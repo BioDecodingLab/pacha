@@ -2311,11 +2311,22 @@ class CameraEventView(FrozenModel):
 
 
 class CameraGrouping(FrozenModel):
-    """Holds the camera grouping, a part of the import preview."""
+    """Holds the camera grouping, a part of the import preview.
+
+    Attributes:
+        camera: The listed camera that the grouping joins; None for a new one.
+        proposed_new: Whether the import registers the camera.
+        spellings: The texts that the team typed, which the preview shows and counts (D-620).
+        labels: The camera as the register reads it by owner and number, which each deployment
+            carries, so the window matches her correction to its deployments by these. A listed
+            camera registered in another way adds its own identifier, and a new one the
+            identifier of each deleted camera of that owner and number.
+    """
 
     camera: CameraId | None
     proposed_new: bool
     spellings: frozenset[str]
+    labels: frozenset[str]
 
 
 class CameraMetadataProposal(FrozenModel):
@@ -5261,11 +5272,22 @@ class ImportedCard(FrozenModel):
 
 
 class StationGrouping(FrozenModel):
-    """Holds the station grouping, a part of the import preview."""
+    """Holds the station grouping, a part of the import preview.
+
+    Attributes:
+        station: The listed station that the grouping joins; None for a new one.
+        proposed_new: Whether the grouping stands at no listed station.
+        spellings: The station names that the team typed, which the preview shows and counts.
+        labels: The names typed where a new deployment starts without a far-station doubt, which
+            alone her correction of the grouping sends (UC-13 V9.3). A grouping without one
+            offers no choice.
+        doubt: The doubt of a deployment whose reading lies far from its typed station.
+    """
 
     station: StationId | None
     proposed_new: bool
     spellings: frozenset[str]
+    labels: frozenset[str]
     doubt: ImportDoubt | None
 
 

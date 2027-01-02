@@ -72,6 +72,7 @@ from pacha.field_register.domain import (
     Station,
     Survey,
     Visit,
+    read_camera_label,
 )
 from pacha.field_register.entries import (
     EntryDeployment,
@@ -110,12 +111,14 @@ from pacha.field_register.import_doubts import (
     EntryDoubt,
     Naming,
     Place,
+    ProposedStation,
     RecordedRun,
     ShownDeployment,
     SwappedIn,
     WalkPlaces,
     entry_doubt_id,
     held_only,
+    proposed_stations,
     stretch_doubt_id,
     walk_import,
 )
@@ -127,6 +130,7 @@ from pacha.field_register.import_views import (
     compare_questions,
     file_problem,
     is_readable_export,
+    name_key,
     place_at_station,
     planned_camera_id,
     planned_visit_id,
@@ -1330,16 +1334,20 @@ class FieldRegister:
         request = new_deployment
         organisation = self._ports.organisations.current()
         with self._own.bound():
-            camera = self._find_registered_camera(request.camera)
             surveys = self._find_surveys(set(request.surveys))
             station = None if request.station is None else self._find_station(request.station)
-            # The same camera at the same station from the same start is the more precise
-            # message, so it comes before the overlap that such a deployment also makes.
+            # The same camera at the same station from the same start is the placement that she
+            # types again, so this answer comes before the camera's state and the overlap, which
+            # such a deployment also breaks (UC-13 E15, D-654).
             if station is not None and self._find_deployment_at(
                 request.camera, station.id, request.start
             ):
-                message = f"{camera.identifier} already stands at {station.code} from then"
+                message = (
+                    f"{self._find_camera(request.camera).identifier} already stands at "
+                    f"{station.code} from then"
+                )
                 raise DeploymentAlreadyRegistered(message)
+            camera = self._find_registered_camera(request.camera)
             self._refuse_date_conflicts(
                 DatesToCheck(
                     camera=request.camera,
@@ -2269,9 +2277,10 @@ class FieldRegister:
         with self._own.bound():
             mapped = self._find_mapping()
         self._refuse_missing_needed_questions(request.register_file, mapped)
-        plan = self._read_plan(request)
+        walk = self._walk(request)
+        plan = walk.offered()
         with self._own.bound():
-            preview = self._preview(plan, request.utc_offset)
+            preview = self._preview(plan, request.utc_offset, walk.proposed)
         # She confirms the deployments without doubts at once, and a swap has two sides.
         sides = share_swap_doubts(plan, preview.deployments)
         return preview.model_copy(update={"deployments": sides})
@@ -3680,9 +3689,9 @@ class FieldRegister:
         with self._own.bound():
             mapped = self._find_mapping()
         self._refuse_missing_needed_questions(request.register_file, mapped)
-        plan = self._read_plan(request)
+        walk = self._walk(request)
         with self._own.bound():
-            built = self._preview(plan, request.utc_offset).deployments
+            built = self._preview(walk.offered(), request.utc_offset, walk.proposed).deployments
         return self._doubts_of(list(built))
 
     def list_possible_camera_events(
@@ -4317,7 +4326,7 @@ class FieldRegister:
             built = build_deployment(
                 self._ports.epicollect.read_chosen_entries(entries), utc_offset
             )
-            camera = self._find_camera_by_label(built.camera_label)
+            camera = self._camera_for_label(built.camera_label)
             taken = _live_codes()
         now = self._ports.clock.now()
         created: list[Entity] = []
@@ -5721,7 +5730,8 @@ class FieldRegister:
     def _find_camera_by_label(self, label: str) -> Camera | None:
         """Find the camera that is not deleted and carries a label, as the register reads it.
 
-        Steps that call it: confirm_import 4 and register_deployment_from_entries 6.
+        Steps that call it: confirm_import 4 and, through _camera_for_label,
+        register_deployment_from_entries 6.
         """
         found = CameraTable.get_or_none(
             (CameraTable.identifier == label) & CameraTable.deleted_at.is_null()
@@ -5770,8 +5780,23 @@ class FieldRegister:
             return camera
         spelling = CameraSpellingRow.get_or_none(CameraSpellingRow.text == label)
         if spelling is None:
-            return None
+            return self._camera_read_as(label)
         found = self._find_camera(CameraId(uuid.UUID(spelling.camera)))
+        return found if found.deleted_at is None else None
+
+    def _camera_read_as(self, label: str) -> Camera | None:
+        """Basic query: returns stored data and changes nothing.
+
+        An entry's label is read by its owner and number, so a camera registered or spelt as
+        «CAM CT 22» answers to «CAM 22» too (D-620). Steps that call it: _camera_for_label.
+        """
+        spellings = {read_camera_label(row.text): row.camera for row in CameraSpellingRow.select()}
+        for row in CameraTable.select().where(CameraTable.deleted_at.is_null()):
+            if read_camera_label(row.identifier) == label:
+                return entity_of(Camera, row)
+        if label not in spellings:
+            return None
+        found = self._find_camera(CameraId(uuid.UUID(spellings[label])))
         return found if found.deleted_at is None else None
 
     def _import_reads(
@@ -5828,11 +5853,19 @@ class FieldRegister:
         A label that another camera's spelling holds moves through
         correct_register_camera_grouping, which UC-12 V9.2 calls (D-620, D-647).
         """
-        spelt = {row.text for row in CameraSpellingRow.select(CameraSpellingRow.text)}
-        return [
-            CameraSpelling.create(g.typed_label, named.get(g.camera) or self._find_camera(g.camera))
+        spelt = {
+            read_camera_label(row.text) for row in CameraSpellingRow.select(CameraSpellingRow.text)
+        }
+        # Two spellings of one camera that she corrected together need one spelling (D-620).
+        corrected = {
+            read_camera_label(g.typed_label): (g.typed_label, g.camera)
             for g in corrections
-            if g.kind is GroupingKind.CAMERA and g.camera is not None and g.typed_label not in spelt
+            if g.kind is GroupingKind.CAMERA and g.camera is not None
+        }
+        return [
+            CameraSpelling.create(text, named.get(camera) or self._find_camera(camera))
+            for label, (text, camera) in corrected.items()
+            if label not in spelt
         ]
 
     def _visit_change_act(self, visit_changes: VisitChanges) -> "_VisitChangeAct":
@@ -7193,10 +7226,6 @@ class FieldRegister:
             message = f"{register_file} is no export of the project in CSV or JSON"
             raise ValueError(message)
 
-    def _read_plan(self, request: ImportRequest) -> list[ShownDeployment]:
-        """Read the request's entries and give every deployment that the preview offers."""
-        return self._walk(request).offered()
-
     def _walk(self, request: ImportRequest) -> "_Walk":
         """Read the request's entries and build every deployment they describe (UC-13 E14.1).
 
@@ -7236,8 +7265,16 @@ class FieldRegister:
                 if camera is not None and (d := running.get(camera.id)) is not None
             }
         held = frozenset(entry.identifier for entry in registered)
-        places = WalkPlaces(stations=stations, limits=STATION_JOIN_DEFAULTS)
-        shown = walk_import(entries, utc_offset, places, recorded, held=held, naming=naming)
+        # One set of new stations places the walk, the preview and the records alike (D-620).
+        proposed = proposed_stations(entries, utc_offset, stations, STATION_JOIN_DEFAULTS)
+        shown = walk_import(
+            entries,
+            utc_offset,
+            WalkPlaces(stations=stations, limits=STATION_JOIN_DEFAULTS, proposed=proposed),
+            recorded,
+            held=held,
+            naming=naming,
+        )
         return _Walk(
             entries=entries,
             cameras={label: c.id for label, c in cameras.items() if c is not None},
@@ -7245,6 +7282,7 @@ class FieldRegister:
             held=held,
             stations=tuple(stations),
             recorded=tuple(recorded.values()),
+            proposed=proposed,
         )
 
     def _resolved_walk(
@@ -7273,7 +7311,9 @@ class FieldRegister:
             refuse_unresolved([before.views[s.planned.id] for s in confirmed], confirmation)
             refuse_split_swaps(before.shown, confirmation.confirmed_deployments)
             confirmation = date_the_earlier(before, confirmation)
-            places = WalkPlaces(stations=walk.stations, limits=STATION_JOIN_DEFAULTS)
+            places = WalkPlaces(
+                stations=walk.stations, limits=STATION_JOIN_DEFAULTS, proposed=walk.proposed
+            )
             labels = self._camera_labels(walk, confirmation)
             naming = naming_of(before, confirmation, labels, places)
         if naming == Naming():
@@ -7301,7 +7341,7 @@ class FieldRegister:
         Steps that call it: confirm_import 3.
         """
         shown = walk.offered()
-        preview = self._preview(shown, utc_offset)
+        preview = self._preview(shown, utc_offset, walk.proposed)
         return Walked(shown=shown, views={v.built_deployment: v for v in preview.deployments})
 
     def _camera_labels(self, walk: "_Walk", confirmation: ImportConfirmation) -> CameraLabels:
@@ -7319,9 +7359,9 @@ class FieldRegister:
             UnknownIdentifierError: A resolution names a camera that the register lacks.
         """
         corrections = confirmation.grouping_corrections
-        typed = set(walk.cameras) | {
-            c.typed_label for c in corrections if c.kind is GroupingKind.CAMERA
-        }
+        # The walk knows each camera by the label that its entries read as (D-620). A typed
+        # text beside it, such as «CAMCT5» beside «CAM 5», would name one camera twice.
+        typed = Naming().labels_of(walk.entries)
         known = {
             label: found
             for label in typed
@@ -7356,7 +7396,12 @@ class FieldRegister:
             return None
         return CameraId(found) if isinstance(found, uuid.UUID) else found.id
 
-    def _preview(self, shown: list[ShownDeployment], utc_offset: dt.timedelta) -> ImportPreview:
+    def _preview(
+        self,
+        shown: list[ShownDeployment],
+        utc_offset: dt.timedelta,
+        proposed: Mapping[str, ProposedStation],
+    ) -> ImportPreview:
         """Show the planned deployments with their visits, doubts and groupings (D-647, D-652).
 
         Steps that call it: get_import_preview 4 and list_import_doubts 2.
@@ -7370,14 +7415,9 @@ class FieldRegister:
         # its first imported visit stands (QFR4-4).
         places = {
             one.planned.id: (
-                place_at_station(
-                    one.planned.station_label,
-                    one.planned.built.visits[0].entry.gps_reading,
-                    listed,
-                    STATION_JOIN_DEFAULTS,
-                )
+                _entry_station(one.planned.built.visits[0].entry, listed, proposed)
                 if one.recorded is None
-                else StationJoin(station=one.recorded.station, far_from_name=False)
+                else StationJoin(station=one.recorded.station)
             )
             for one in shown
             if one.follows is None
@@ -7417,8 +7457,14 @@ class FieldRegister:
             deployments.append(self._with_unrecoverable_times(view, one.recorded))
         return ImportPreview(
             deployments=tuple(deployments),
-            cameras=_camera_groupings(cameras),
-            stations=_station_groupings([s.planned for s in shown if s.follows is None], places),
+            cameras=_camera_groupings(
+                cameras,
+                [v.entry for s in shown for v in s.planned.built.visits],
+                self._find_deleted_cameras(),
+            ),
+            stations=_station_groupings(
+                [s for s in shown if s.follows is None], places, listed, proposed
+            ),
             # Entry carries no answer on the cards, so the preview groups none (QFR4-3).
             cards=(),
         )
@@ -8645,7 +8691,11 @@ def _corrected[T](
     caller to read, since a camera she restores in the same act is not in the file yet.
     """
     for correction in corrections:
-        if correction.kind is not kind or correction.typed_label != label:
+        typed, wanted = correction.typed_label, label
+        # She may correct any spelling of a camera, and every spelling reads as one (D-620).
+        if kind is GroupingKind.CAMERA:
+            typed, wanted = read_camera_label(typed), read_camera_label(wanted)
+        if correction.kind is not kind or typed != wanted:
             continue
         named = correction.camera if kind is GroupingKind.CAMERA else correction.station
         if named is not None:
@@ -8691,6 +8741,7 @@ class _Walk:
         held: The Epicollect identifiers of the entries that the register holds already.
         stations: The listed stations that placed each entry.
         recorded: The Active deployment of each camera that the walk could continue.
+        proposed: The new station of each entry that joins no listed one, by its identifier.
     """
 
     entries: list[Entry]
@@ -8699,6 +8750,7 @@ class _Walk:
     held: frozenset[str]
     stations: tuple[Station, ...]
     recorded: tuple[RecordedRun, ...]
+    proposed: Mapping[str, ProposedStation]
 
     def offered(self) -> list[ShownDeployment]:
         """Give the deployments that the preview offers: all but those the register holds whole.
@@ -8711,17 +8763,20 @@ class _Walk:
 
 @dataclasses.dataclass(frozen=True)
 class _NewStation:
-    """A station that the import adds: one for each typed name, or one for a deployment's point.
+    """A station that the import adds: a proposed one, or one for a name or a point of hers.
 
     Attributes:
         label: The typed name, which becomes the station's code (Q9 of confirm_import).
-        own: The deployment whose own point the station takes: an accepted far point, or an
-            accepted move that types its cut deployment's place again (UC-13 V9.2, E14.1); None
-            for the station that every deployment of the name joins.
+        own: The deployment whose own point the station takes: an accepted move that types its
+            cut deployment's place again (UC-13 E14.1); None for a station that deployments
+            share.
+        proposed: The proposed station that it records, which every deployment that stands
+            there joins (D-620); None for a name that she confirms as new, or for ``own``.
     """
 
     label: str
     own: DeploymentId | None = None
+    proposed: ProposedStation | None = None
 
 
 type _StationKey = StationId | _NewStation
@@ -8810,7 +8865,7 @@ def _with_swapped_in(
     for one in sorted(shown, key=_build_order):
         if one.follows is not None:
             station = joined[one.follows.deployment].station
-            joined[one.planned.id] = StationJoin(station=station, far_from_name=False)
+            joined[one.planned.id] = StationJoin(station=station)
     return joined
 
 
@@ -8871,6 +8926,7 @@ def _station_keys(
         The station of each deployment, by its identifier.
     """
     accepted = {r.doubt for r in confirmation.doubt_resolutions if r.accepted_fix}
+    new = {station.id: station for station in walk.proposed.values()}
     keys: dict[DeploymentId, _StationKey] = {r.deployment: r.station for r in walk.recorded}
     places: dict[DeploymentId, Place] = {r.deployment: r.station for r in walk.recorded}
     # The deployment that a move or a swap ends must have its station before the one it starts,
@@ -8888,26 +8944,39 @@ def _station_keys(
         cut = None
         if shown.cuts is not None and shown.cuts in keys:
             cut = _Cut(station=keys[shown.cuts], place=places[shown.cuts])
-        keys[shown.planned.id] = _station_key(shown, fixed, corrected, cut, walk.stations)
+        named = None
+        if first := shown.planned.built.visits[:1]:
+            far = _entry_station(first[0].entry, walk.stations, walk.proposed).far_from
+            named = None if far is None else _key_of(far.id, new)
+        keys[shown.planned.id] = _station_key(
+            shown, fixed, corrected, cut, placed=_key_of(shown.place, new), named=named
+        )
         places[shown.planned.id] = shown.place
     return keys
 
 
-def _station_key(
+def _key_of(place: Place, new: Mapping[StationId, ProposedStation]) -> _StationKey:
+    """Give the key of a place: the listed station, or the proposed one that the act adds."""
+    proposed = new.get(place)
+    return place if proposed is None else _NewStation(proposed.code, proposed=proposed)
+
+
+def _station_key(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One input per rule.
     shown: ShownDeployment,
     fixed: Mapping[DoubtKind, bool],
     corrected: _StationKey | None,
     cut: _Cut | None,
-    listed: Sequence[Station],
+    *,
+    placed: _StationKey,
+    named: _StationKey | None,
 ) -> _StationKey:
     """Give one deployment's station, by the rules of ``_station_keys``.
 
     The rules read its doubts, whether she accepted each fix, her correction of its name, and
-    the deployment that its move cuts.
+    the deployment that its move cuts. ``placed`` is the station where the walk stands it, and
+    ``named`` the station of its typed name from which its first entry lies too far (D-620).
     """
-    label = shown.planned.station_label
-    placed = shown.place if isinstance(shown.place, uuid.UUID) else _NewStation(shown.place)
-    own = _NewStation(label, own=shown.planned.id)
+    own = _NewStation(shown.planned.station_label, own=shown.planned.id)
     kept = placed if cut is None else cut.station
     if shown.recorded is not None:
         return shown.recorded.station
@@ -8922,9 +8991,17 @@ def _station_key(
     if shown.cuts is not None:
         return kept
     if DoubtKind.NEW_STATION_FAR_FROM_NAME in fixed:
-        named = next((s.id for s in listed if s.code == label), placed)
-        return own if fixed[DoubtKind.NEW_STATION_FAR_FROM_NAME] else named
-    return corrected or placed
+        # Accepted, the deployment stands at the one new station that lies far from the name;
+        # refused, at the station of that name (UC-13 V9.2).
+        return placed if fixed[DoubtKind.NEW_STATION_FAR_FROM_NAME] or named is None else named
+    # Confirming as new, under its own name, a station that the import proposes already
+    # changes nothing. Another name is her correction of a wrong grouping (UC-13 V9.3).
+    new_again = (
+        isinstance(corrected, _NewStation)
+        and isinstance(placed, _NewStation)
+        and name_key(corrected.label) == name_key(placed.label)
+    )
+    return placed if new_again or corrected is None else corrected
 
 
 def _station_correction(
@@ -9125,8 +9202,10 @@ class _ImportAct:
             raise ValueError(message)
         planned, deployment = shown.planned, running.deployment
         records = self._all_visit_records(planned, deployment, camera, lists)
-        ended = self._ending(planned, deployment, records, running.last_confirmed)
-        return records if ended is None else [ended, *records]
+        carried = deployment.with_carcasses([r for r in records if isinstance(r, Carcass)])
+        ended = self._ending(planned, carried, records, running.last_confirmed)
+        changed = ended or (None if carried == deployment else carried)
+        return records if changed is None else [changed, *records]
 
     def _new_named(self, planned: PlannedDeployment, lists: _ImportLists) -> list[Entity]:
         """Create the camera and the purposes that a deployment names and PACHA lacks.
@@ -9158,10 +9237,21 @@ class _ImportAct:
             return self.found.listed[key], []
         if (known := lists.stations.get(key)) is not None:
             return known, []
-        first = shown.planned.built.visits[0].entry
+        # A proposed station takes the name, point and altitude of its first entry (D-620). Any
+        # other one takes those of the deployment's first visit.
+        if (seed := key.proposed) is None:
+            first = shown.planned.built.visits[0].entry
+            name, point = first.station_name, first.gps_reading
+            altitude = first.altitude_metres
+        else:
+            name, point, altitude = seed.code, seed.position, seed.altitude_metres
         code = unique_code(key.label, lists.station_codes)
         station = Station.create(
-            code, self.organisation, location_name=first.station_name, position=first.gps_reading
+            code,
+            self.organisation,
+            location_name=name,
+            position=point,
+            altitude_metres=altitude,
         )
         lists.stations[key] = station
         lists.station_codes.add(code)
@@ -9291,6 +9381,7 @@ class _ImportAct:
         if built.visits and built.visits[0].entry.action is VisitAction.RELOCATION:
             moving = next(record for record in records if isinstance(record, Visit))
             deployment = dataclasses.replace(deployment, starting_visit=moving.id)
+        deployment = deployment.with_carcasses([r for r in records if isinstance(r, Carcass)])
         ended = self._ending(planned, deployment, records, None)
         if ended is None and followed:
             # A deployment that this import plans holds no media yet, so only her date ends it.
@@ -9699,50 +9790,121 @@ def _with_last_change(view: VisitView, *, coordinator: bool) -> VisitView:
     )
 
 
-def _camera_groupings(cameras: Mapping[str, Camera | None]) -> tuple[CameraGrouping, ...]:
-    """Group the labels of an import by the camera each names; a new label stands alone."""
-    known: dict[CameraId, set[str]] = {}
+def _camera_groupings(
+    cameras: Mapping[str, Camera | None], entries: Sequence[Entry], deleted: set[Camera]
+) -> tuple[CameraGrouping, ...]:
+    """Group the spellings of an import by the camera each names; a new label stands alone."""
+    # The preview counts the typed spellings, so a label carries every way its entries wrote it.
+    typed: dict[str, set[str]] = {}
+    for entry in entries:
+        typed.setdefault(entry.camera_label, set()).add(entry.camera_typed or entry.camera_label)
+    spelt: dict[CameraId, set[str]] = {}
+    read: dict[CameraId, set[str]] = {}
     groups: list[CameraGrouping] = []
     for label, camera in sorted(cameras.items()):
+        spellings = typed.get(label, {label})
         if camera is None:
+            # A deleted «CAM CT 22» is the camera of «CAM 22», so the window must find it by
+            # this identifier to offer its restore (D-789).
+            restorable = {
+                one.identifier for one in deleted if read_camera_label(one.identifier) == label
+            }
             groups.append(
-                CameraGrouping(camera=None, proposed_new=True, spellings=frozenset({label}))
+                CameraGrouping(
+                    camera=None,
+                    proposed_new=True,
+                    spellings=frozenset(spellings),
+                    labels=frozenset({label, *restorable}),
+                )
             )
-        else:
-            known.setdefault(camera.id, set()).add(label)
+            continue
+        spelt.setdefault(camera.id, set()).update(spellings)
+        read.setdefault(camera.id, set()).add(label)
+        # A camera registered as «CAMCT22» is the listed camera of «CAM 22», so the window must
+        # offer no new camera beside it (D-620).
+        if read_camera_label(camera.identifier) == label:
+            read[camera.id].add(camera.identifier)
     groups += [
-        CameraGrouping(camera=camera, proposed_new=False, spellings=frozenset(labels))
-        for camera, labels in known.items()
+        CameraGrouping(
+            camera=camera,
+            proposed_new=False,
+            spellings=frozenset(texts),
+            labels=frozenset(read[camera]),
+        )
+        for camera, texts in spelt.items()
     ]
     return tuple(sorted(groups, key=lambda g: (g.proposed_new, sorted(g.spellings))))
 
 
-def _station_groupings(
-    plan: Sequence[PlannedDeployment], places: Mapping[DeploymentId, StationJoin]
-) -> tuple[StationGrouping, ...]:
-    """Group the typed station names by where their placements stand (UC-13 V9.2, D-620).
+def _entry_station(
+    entry: Entry, listed: Sequence[Station], proposed: Mapping[str, ProposedStation]
+) -> StationJoin:
+    """Give the listed station that an entry joins, or whether its new station needs a doubt."""
+    found = place_at_station(entry.station_name, entry.gps_reading, listed, STATION_JOIN_DEFAULTS)
+    new = proposed.get(entry.identifier)
+    # The import proposes a station only for an entry that joins no listed one.
+    if new is None:
+        return found
+    # Each entry of the far station's name that joins the proposed station meets its doubt.
+    # An entry of another name joins without one, since only a matching name far from its
+    # station is doubtful (UC-13 V9.2).
+    far = new.far_from
+    if far is not None and name_key(far.code) != name_key(entry.station_name):
+        far = None
+    return StationJoin(station=None, far_from=far or found.far_from)
 
-    The names that join one listed station form one grouping, and a name that matches no station
-    forms one proposed new station. A placement far from the station of its name forms a proposed
-    new station of its own with its own doubt, because another placement of that name may still
-    join the station, as in V9's figures an entry 60 m away joins and one 400 m away does not.
+
+def _station_groupings(
+    shown: Sequence[ShownDeployment],
+    places: Mapping[DeploymentId, StationJoin],
+    listed: Sequence[Station],
+    proposed: Mapping[str, ProposedStation],
+) -> tuple[StationGrouping, ...]:
+    """Group the typed station names by where their entries stand (UC-13 V9.2, D-620).
+
+    Every entry counts, because V9 counts each typed name among the spellings of the stations.
+    Her correction of a name changes every deployment typed with it at its first visit, since
+    the import reads that visit's name alone. Each grouping therefore names apart the names
+    typed where a new deployment starts without a far-station doubt, which the window may
+    correct. The names
+    that join one listed station form one grouping, and so do the names that join one proposed
+    new station. A placement far from the station of its name proposes a station apart, with a
+    doubt, because another placement of that name may still join the station. In V9's figures an
+    entry 60 m away joins and one 400 m away does not. A later visit adds no grouping of a
+    listed station where no deployment starts, since she confirms none there.
     """
     groups: dict[tuple[str, str], StationGrouping] = {}
-    for planned in plan:
-        place = places[planned.id]
-        doubt = _far_station_doubt(planned, place)
+    # The placements come first, so a later visit can tell which groupings they made.
+    visits = sorted(
+        (
+            (number, one, v.entry)
+            for one in shown
+            for number, v in enumerate(one.planned.built.visits)
+        ),
+        key=lambda item: item[0] > 0,
+    )
+    for number, one, entry in visits:
+        place = places[one.planned.id] if number == 0 else _entry_station(entry, listed, proposed)
+        doubt = _far_station_doubt(one.planned, place) if number == 0 else None
+        new = proposed.get(entry.identifier)
         if place.station is not None:
             key = ("listed", str(place.station))
-        elif doubt is not None:
-            key = ("far", str(planned.id))
         else:
-            key = ("new", planned.station_label)
+            key = ("new", entry.station_name if new is None else str(new.id))
         found = groups.get(key)
+        if found is None and number > 0 and place.station is not None:
+            continue
+        # A recorded deployment keeps its station, and the doubt's answer places a doubtful one,
+        # so neither name is hers to correct here (UC-13 V9.2).
+        starts = number == 0 and one.recorded is None and doubt is None
         groups[key] = StationGrouping(
             station=place.station,
             proposed_new=place.station is None,
-            spellings=frozenset({planned.station_label, *(found.spellings if found else ())}),
-            doubt=doubt,
+            spellings=frozenset({entry.station_name, *(found.spellings if found else ())}),
+            labels=frozenset(
+                {*({entry.station_name} if starts else ()), *(found.labels if found else ())}
+            ),
+            doubt=doubt or (found.doubt if found else None),
         )
     return tuple(
         sorted(
@@ -9754,9 +9916,9 @@ def _station_groupings(
 
 def _far_station_doubt(planned: PlannedDeployment, place: StationJoin) -> ImportDoubt | None:
     """Give the doubt of a placement whose reading lies beyond the reach of its typed station."""
-    if not place.far_from_name:
+    if place.far_from is None:
         return None
-    label = planned.station_label
+    label = place.far_from.code
     return ImportDoubt(
         doubt=doubt_id(DoubtKind.NEW_STATION_FAR_FROM_NAME, planned.id),
         kind=DoubtKind.NEW_STATION_FAR_FROM_NAME,

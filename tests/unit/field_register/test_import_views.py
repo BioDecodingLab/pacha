@@ -150,15 +150,15 @@ def test_answers_are_written_alike_from_both_sides() -> None:
     [
         # The figures of UC-13 V9: ST41 60 m away joins, ST4l 20 m away joins whatever
         # its name, and ST41 400 m away proposes a new station with a doubt.
-        ("ST41", 60.0, StationJoin(station=_ST41.id, far_from_name=False)),
-        ("ST4l", 20.0, StationJoin(station=_ST41.id, far_from_name=False)),
-        ("ST41", 150.0, StationJoin(station=None, far_from_name=True)),
-        ("ST41", 400.0, StationJoin(station=None, far_from_name=True)),
+        ("ST41", 60.0, StationJoin(station=_ST41.id)),
+        ("ST4l", 20.0, StationJoin(station=_ST41.id)),
+        ("ST41", 150.0, StationJoin(station=None, far_from=_ST41)),
+        ("ST41", 400.0, StationJoin(station=None, far_from=_ST41)),
         # The two limits of the defaults, 100 m with the name and 30 m whatever the name.
-        ("ST41", 99.0, StationJoin(station=_ST41.id, far_from_name=False)),
-        ("ST41", 101.0, StationJoin(station=None, far_from_name=True)),
-        ("ST4l", 29.0, StationJoin(station=_ST41.id, far_from_name=False)),
-        ("ST4l", 31.0, StationJoin(station=None, far_from_name=False)),
+        ("ST41", 99.0, StationJoin(station=_ST41.id)),
+        ("ST41", 101.0, StationJoin(station=None, far_from=_ST41)),
+        ("ST4l", 29.0, StationJoin(station=_ST41.id)),
+        ("ST4l", 31.0, StationJoin(station=None)),
     ],
 )
 def test_an_entry_joins_a_station_by_its_name_and_its_reading(
@@ -177,19 +177,19 @@ def test_a_reading_within_30_m_joins_the_nearest_station_whatever_the_name() -> 
     baja = Station.create("ST51", OrganisationId(uuid.UUID(int=7)), position=from_st50(35.0))
     stations = [baja, _ST41, _ST50]
     shown = place_at_station("ST41", from_st50(10.0), stations, STATION_JOIN_DEFAULTS)
-    assert shown == StationJoin(station=_ST50.id, far_from_name=False)
+    assert shown == StationJoin(station=_ST50.id)
 
 
 def test_a_missing_point_joins_the_station_of_the_name() -> None:
     unplaced = Station.create("ST41", OrganisationId(uuid.UUID(int=7)))
     assert place_at_station("ST41", _north(400.0), [unplaced], STATION_JOIN_DEFAULTS) == (
-        StationJoin(station=unplaced.id, far_from_name=False)
+        StationJoin(station=unplaced.id)
     )
     assert place_at_station("ST41", None, [_ST41], STATION_JOIN_DEFAULTS) == (
-        StationJoin(station=_ST41.id, far_from_name=False)
+        StationJoin(station=_ST41.id)
     )
     assert place_at_station("ST4l", None, [_ST41], STATION_JOIN_DEFAULTS) == (
-        StationJoin(station=None, far_from_name=False)
+        StationJoin(station=None)
     )
 
 
@@ -197,3 +197,12 @@ def test_the_organisation_s_own_limits_decide_the_join() -> None:
     wider = StationJoinLimits(with_name_metres=500.0, any_name_metres=50.0)
     assert place_at_station("ST41", _north(400.0), [_ST41], wider).station == (_ST41.id)
     assert place_at_station("ST4l", _north(40.0), [_ST41], wider).station == (_ST41.id)
+
+
+def test_a_name_compares_without_case_or_spaces_and_the_nearest_station_of_it_answers() -> None:
+    # Two stations share a name, 400 m apart. A reading 450 m north lies 50 m from the second.
+    twin = Station.create("st41 ", OrganisationId(uuid.UUID(int=7)), position=_north(400.0))
+
+    shown = place_at_station(" St41", _north(450.0), [_ST41, twin], STATION_JOIN_DEFAULTS)
+
+    assert shown == StationJoin(station=twin.id)

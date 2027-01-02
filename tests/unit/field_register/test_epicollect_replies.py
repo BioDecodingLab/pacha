@@ -327,3 +327,22 @@ def test_a_shape_without_kinds_reads_one_question_that_holds_date_and_time() -> 
 
     assert read is not None
     assert read.typed_moment == dt.datetime(2026, 1, 16, 9, 45)  # noqa: DTZ001  # No offset typed.
+
+
+@pytest.mark.parametrize(
+    ("typed", "shown"), [("CAMCT22", "CAMCT22"), ("CAM 22", None)], ids=["typo", "as-read"]
+)
+def test_an_entry_keeps_the_typed_camera_beside_its_label_only_where_they_differ(
+    typed: str, shown: str | None
+) -> None:
+    read = _read(_answers(**{KEYS["Camera"]: typed}))
+
+    assert (read.camera_label, read.camera_typed) == ("CAM 22", shown)
+
+
+def test_the_camera_that_a_swap_brings_reads_by_its_owner_and_number() -> None:
+    answers = _answers(**{ACTION: "Swap", NOTES: "cam ct23"})
+
+    read = _read(answers, (NOTES, VisitAnswerKind.CAMERA_BROUGHT))
+
+    assert read.camera_brought == "CAM 23"

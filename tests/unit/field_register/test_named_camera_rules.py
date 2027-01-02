@@ -17,6 +17,7 @@ from pacha.field_register.import_doubts import (
     ShownDeployment,
     SwappedIn,
     WalkPlaces,
+    proposed_stations,
     walk_import,
 )
 from pacha.field_register.import_views import STATION_JOIN_DEFAULTS, planned_visit_id
@@ -40,7 +41,7 @@ from tests.contract_bindings.field_register.epicollect import visit_entry
 from tests.support.field_register import NEAR, typed_time
 
 _OFFSET = dt.timedelta(hours=-5)
-_PLACES = WalkPlaces(stations=(), limits=STATION_JOIN_DEFAULTS)
+_PLACES = WalkPlaces(stations=(), limits=STATION_JOIN_DEFAULTS, proposed={})
 
 
 def _entry(
@@ -54,12 +55,19 @@ def _entry(
     return visit_entry(number, action, typed, camera=camera, brought=brought)
 
 
+def _places(*entries: Entry) -> WalkPlaces:
+    """Give the places of a walk over these entries, with the stations that it proposes."""
+    proposed = proposed_stations(entries, _OFFSET, _PLACES.stations, _PLACES.limits)
+    return dataclasses.replace(_PLACES, proposed=proposed)
+
+
 def _walk(
     *entries: Entry,
     held: tuple[Entry, ...] = (),
     recorded: dict[str, RecordedRun] | None = None,
 ) -> list[ShownDeployment]:
-    return walk_import(entries, _OFFSET, _PLACES, recorded or {}, held=[e.identifier for e in held])
+    held_ids = [e.identifier for e in held]
+    return walk_import(entries, _OFFSET, _places(*entries), recorded or {}, held=held_ids)
 
 
 def _kinds(shown: ShownDeployment) -> list[DoubtKind]:
@@ -266,7 +274,9 @@ def test_two_cameras_for_one_visit_are_refused() -> None:
     # The placement at ST43 has no label, so the whole deployment takes one camera, while her
     # answer for the two places of that unlabelled camera names another for the same visit.
     placed = _entry(1, VisitAction.PLACEMENT, 2, "")
-    again = dataclasses.replace(_entry(2, VisitAction.PLACEMENT, 5, ""), station_name="ST43")
+    again = dataclasses.replace(
+        _entry(2, VisitAction.PLACEMENT, 5, ""), station_name="ST43", gps_reading=None
+    )
     revised = _entry(3, VisitAction.REVISION, 9, "")
     earlier, later = _walk(placed, again, revised)
     other = CameraId(uuid.uuid4())
@@ -280,7 +290,7 @@ def test_two_cameras_for_one_visit_are_refused() -> None:
     labels = CameraLabels(named={_CAMERA: "CAM 302", other: "CAM 303"}, known={})
 
     with pytest.raises(ValueError, match="takes two cameras"):
-        naming_of(walked, confirmation, labels, _PLACES)
+        naming_of(walked, confirmation, labels, _places(placed, again, revised))
 
 
 def test_a_swap_cannot_bring_the_camera_that_it_takes_out() -> None:

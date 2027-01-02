@@ -13,7 +13,9 @@ import dataclasses
 import datetime as dt
 import enum
 import json
+import re
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Final, NewType, Self
 
@@ -95,7 +97,13 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
     VisitId,
 )
-from pacha.shared_kernel.values import CameraNames, Extent, Fingerprint, Interval
+from pacha.shared_kernel.values import (
+    CameraNames,
+    Extent,
+    Fingerprint,
+    Interval,
+    height_band_of_altitude,
+)
 from pacha.shared_kernel.views import RemovalRecord
 
 # Identifiers of the classes that only the Field register knows. Each kind of identifier has a
@@ -156,12 +164,45 @@ class WrittenAnswer:
     text: str
 
 
+_LETTERS: Final = r"[^\W\d_]"
+# «CT», for «camera trap», is a word the team adds to the owner's letters; it names no owner of its
+# own after three letters or more, as in «CAMCT22» (D-620).
+_OWNER_AND_NUMBER: Final = (
+    re.compile(rf"({_LETTERS}{{3,}}?)\s*CT\s*(\d+)", re.IGNORECASE),
+    re.compile(rf"({_LETTERS}+)\s*(\d+)", re.IGNORECASE),
+)
+
+
+def read_camera_label(typed: str) -> str:
+    """Read a camera label as the team typed it by its owner and number (D-620).
+
+    The team writes one camera in several ways, so the register reads each of them into one
+    label. A text that names no owner and number stays as typed, and the coordinator groups it
+    (UC-13 V9.3).
+
+    Args:
+        typed: The label that the team typed.
+
+    Returns:
+        The owner's letters in capitals, a space and the number.
+
+    Example:
+        «CAM CT 22», «CAMCT22», «CAM22» and «cam ct22» all read as «CAM 22».
+    """
+    text = typed.strip()
+    for pattern in _OWNER_AND_NUMBER:
+        if found := pattern.fullmatch(text):
+            return f"{found[1].upper()} {found[2]}"
+    return text
+
+
 @dataclass(frozen=True, kw_only=True)
 # pylint: disable-next=too-many-instance-attributes  # One attribute per answer that the register reads.
 class Entry:
     """One entry of the Epicollect register, as the Epicollect port reads it (D-363).
 
-    The adapter reads the camera by its owner and number into one label (D-620). The adapter
+    The adapter reads the camera by its owner and number into one label (D-620) and keeps the
+    typed text beside it, which the preview shows among the camera's spellings. The adapter
     keeps the date and time that the team typed as the place's clock showed them, without an
     offset, since the deployment's offset places them in time (rule 2 of D-652).
 
@@ -174,6 +215,7 @@ class Entry:
         uploaded_at: When the entry reached Epicollect.
         station_name: The station's name as the team typed it.
         camera_label: The camera, read by its owner and number.
+        camera_typed: The camera as the team typed it, where that differs from its label.
         action: What the team did at the camera.
         typed_moment: The date and time the team typed, on the place's clock; None when the team
             typed none.
@@ -212,6 +254,7 @@ class Entry:
     control_photos: tuple[str, ...] = ()
     team_names: tuple[str, ...] = ()
     camera_brought: str | None = None
+    camera_typed: str | None = None
 
     @property
     def id(self) -> EpicollectEntryId:
@@ -419,6 +462,22 @@ class Deployment:
         if cause in _RETRIEVAL_CAUSES:
             cause = EndCause(ending_event.kind.value)
         return dataclasses.replace(self, end_cause=cause, ending_event=ending_event.id)
+
+    def with_carcasses(self, carcasses: Sequence["Carcass"]) -> Self:
+        """Give the deployment with the feature and the bait that its visits' carcasses show.
+
+        Args:
+            carcasses: The carcasses that the visits found or the team supplied.
+
+        Returns:
+            The deployment itself when there are none.
+        """
+        # A carcass makes the place a carcass feature, and one that the team supplied was bait
+        # (D-655). A found carcass keeps the bait that another visit recorded.
+        if not carcasses:
+            return self
+        bait = self.bait_use or any(c.supplied for c in carcasses)
+        return dataclasses.replace(self, feature_type=FeatureType.CARCASS, bait_use=bait)
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments,too-many-locals  # The class diagram fixes this method's parameters.
@@ -1809,19 +1868,25 @@ class Station:
         *,
         location_name: str | None = None,
         position: Position | None = None,
+        altitude_metres: float | None = None,
     ) -> Self:
         """Creates an object of this class with its mandatory attributes and links.
 
+        The height band follows from the altitude, which a visit gives, and stays empty without
+        one (Station.heightBand of the conceptual model).
+
         Steps that call it: create_deployment 11, add_visit_by_hand 10 and confirm_import 13.
         """
+        band = height_band_of_altitude(altitude_metres)
         return cls(
             id=StationId(uuid.uuid4()),
             code=code,
             location_name=location_name,
             position=position,
             generalised_position=None if position is None else generalise(position),
-            altitude_metres=None,
-            height_band=None,
+            altitude_metres=altitude_metres,
+            # Every member sees the band, and only a coordinator the altitude (D-874).
+            height_band=None if band is None else f"{band.from_metres}\u2013{band.to_metres} m",
             distance_to_nearest_road_metres=None,
             distance_to_nearest_settlement_metres=None,
             protected_since=None,

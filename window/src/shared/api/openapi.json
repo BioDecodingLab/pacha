@@ -6239,7 +6239,7 @@
       },
       "CameraGrouping": {
         "additionalProperties": false,
-        "description": "Holds the camera grouping, a part of the import preview.",
+        "description": "Holds the camera grouping, a part of the import preview.\n\nAttributes:\n    camera: The listed camera that the grouping joins; None for a new one.\n    proposed_new: Whether the import registers the camera.\n    spellings: The texts that the team typed, which the preview shows and counts (D-620).\n    labels: The camera as the register reads it by owner and number, which each deployment\n        carries, so the window matches her correction to its deployments by these. A listed\n        camera registered in another way adds its own identifier, and a new one the\n        identifier of each deleted camera of that owner and number.",
         "properties": {
           "camera": {
             "anyOf": [
@@ -6252,6 +6252,14 @@
               }
             ],
             "title": "Camera"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array",
+            "uniqueItems": true
           },
           "proposed_new": {
             "title": "Proposed New",
@@ -6269,7 +6277,8 @@
         "required": [
           "camera",
           "proposed_new",
-          "spellings"
+          "spellings",
+          "labels"
         ],
         "title": "CameraGrouping",
         "type": "object"
@@ -48867,7 +48876,7 @@
       },
       "StationGrouping": {
         "additionalProperties": false,
-        "description": "Holds the station grouping, a part of the import preview.",
+        "description": "Holds the station grouping, a part of the import preview.\n\nAttributes:\n    station: The listed station that the grouping joins; None for a new one.\n    proposed_new: Whether the grouping stands at no listed station.\n    spellings: The station names that the team typed, which the preview shows and counts.\n    labels: The names typed where a new deployment starts without a far-station doubt, which\n        alone her correction of the grouping sends (UC-13 V9.3). A grouping without one\n        offers no choice.\n    doubt: The doubt of a deployment whose reading lies far from its typed station.",
         "properties": {
           "doubt": {
             "anyOf": [
@@ -48878,6 +48887,14 @@
                 "type": "null"
               }
             ]
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array",
+            "uniqueItems": true
           },
           "proposed_new": {
             "title": "Proposed New",
@@ -48908,6 +48925,7 @@
           "station",
           "proposed_new",
           "spellings",
+          "labels",
           "doubt"
         ],
         "title": "StationGrouping",

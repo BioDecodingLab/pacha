@@ -15,13 +15,13 @@ import datetime as dt
 import enum
 import io
 import json
+import math
 import re
 import uuid
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol
 
-from pacha.field_register.domain import Station
 from pacha.field_register.imports import PLAN_NAMESPACE
 from pacha.field_register.rules import distance_km
 from pacha.shared_kernel.dtos import ChangedQuestion, FormQuestion, Position
@@ -34,6 +34,22 @@ EXPORT_SUFFIXES: Final = frozenset({".csv", ".json"})
 EXCEL_SUFFIXES: Final = frozenset({".xlsx", ".xlsm", ".xls", ".ods"})
 """The spreadsheet files that version 1 leaves unread, since each organisation lays out its
 matrix its own way (D-676)."""
+
+
+class StationPoint(Protocol):
+    """A station that an entry may join: a listed one, or one that the import proposes."""
+
+    @property
+    def id(self) -> StationId:
+        """The station's identifier."""
+
+    @property
+    def code(self) -> str:
+        """The name that the team types for the station."""
+
+    @property
+    def position(self) -> Position | None:
+        """The point that a reading is measured from; None when no reading gave one."""
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -62,27 +78,38 @@ class StationJoin:
     """Where an entry's typed name and GPS reading place it.
 
     Attributes:
-        station: The listed station that the entry joins; None when PACHA proposes a new one.
-        far_from_name: True when the entry's name matches a station whose point lies beyond the
-            reach of a matching name, which makes the proposed new station a doubt.
+        station: The station that the entry joins; None when PACHA proposes a new one.
+        far_from: The nearest station of the entry's typed name, when its point lies beyond the
+            reach of a matching name; the proposed new station is then a doubt (UC-13 V9.2).
     """
 
     station: StationId | None
-    far_from_name: bool
+    far_from: StationPoint | None = None
+
+
+def name_key(typed: str) -> str:
+    """Give the form under which two spellings of a station name compare (UC-13 V9.2, D-620).
+
+    The team types one station in several ways, so case and extra spaces do not tell names apart.
+
+    Example:
+        «RIO  CLARO» and «Rio Claro» both give «rio claro».
+    """
+    return " ".join(typed.split()).casefold()
 
 
 def place_at_station(
     label: str,
     reading: Position | None,
-    stations: Sequence[Station],
+    stations: Sequence["StationPoint"],
     limits: StationJoinLimits,
 ) -> StationJoin:
     """Place an entry at a station by its typed name and its GPS reading together (UC-13 V9.2).
 
-    The entry joins the station whose code it types when its reading lies within
-    limits.with_name_metres, or when either point is missing. Otherwise it joins the nearest
-    station within limits.any_name_metres, whatever the name. Otherwise PACHA proposes a new
-    station, with a doubt when the name matched (D-620, D-652).
+    The entry joins the nearest station whose name it types, as ``name_key`` compares names,
+    when its reading lies within limits.with_name_metres or when either point is missing.
+    Otherwise it joins the nearest station within limits.any_name_metres, whatever the name.
+    Otherwise PACHA proposes a new station, with a doubt when the name matched (D-620, D-652).
 
     Args:
         label: The station name typed in the entry.
@@ -91,25 +118,35 @@ def place_at_station(
         limits: The organisation's two limits.
 
     Returns:
-        The listed station that the entry joins, or a proposed new station.
+        The station that the entry joins, or a proposed new station.
 
     Example:
         With the defaults, «ST41» typed 60 m from ST41 joins it, «ST4l» typed 20 m from it
         joins it too, and «ST41» typed 400 m away proposes a new station with a doubt.
     """
-    named = next((s for s in stations if s.code == label), None)
+    wanted = name_key(label)
+    # Two stations may share a name, such as one proposed far from the first, so the entry reads
+    # the nearest of them. A station whose distance is unknown comes after every measured one.
+    named = min(
+        (s for s in stations if name_key(s.code) == wanted),
+        key=lambda s: (
+            math.inf if s.position is None or reading is None else _metres(s.position, reading),
+            s.code,
+        ),
+        default=None,
+    )
     if named is not None:
         if named.position is None or reading is None:
-            return StationJoin(station=named.id, far_from_name=False)
+            return StationJoin(station=named.id)
         if _metres(named.position, reading) <= limits.with_name_metres:
-            return StationJoin(station=named.id, far_from_name=False)
+            return StationJoin(station=named.id)
     if reading is not None:
         near = sorted(
             (_metres(s.position, reading), s.code, s.id) for s in stations if s.position is not None
         )
         if near and near[0][0] <= limits.any_name_metres:
-            return StationJoin(station=near[0][2], far_from_name=False)
-    return StationJoin(station=None, far_from_name=named is not None)
+            return StationJoin(station=near[0][2])
+    return StationJoin(station=None, far_from=named)
 
 
 def _metres(first: Position, second: Position) -> float:
