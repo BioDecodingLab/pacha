@@ -5,7 +5,7 @@
 
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { type ReactNode, useState } from 'react';
-import { expect, userEvent, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 
 import { MARIO, NORA } from '../../api/sign-in-fixtures.ts';
 import { SignInProvider } from '../../api/sign-in.tsx';
@@ -83,7 +83,8 @@ const pressing = (...names: readonly string[]): NonNullable<Story['play']> => {
     for (const name of names) {
       await userEvent.click(await page.findByRole('button', { name }));
     }
-    await expect(page.getAllByRole('heading').length).toBeGreaterThan(0);
+    // The page that the last press opens may show its headings only after an answer of the core.
+    await page.findAllByRole('heading');
   };
 };
 
@@ -93,7 +94,7 @@ const inviting: NonNullable<Story['play']> = async ({ canvasElement }) => {
   await userEvent.click(await page.findByRole('button', { name: 'Invitar persona' }));
   await userEvent.type(await page.findByLabelText('Nombre completo'), 'Gabriel Ramos');
   await userEvent.type(
-    page.getByLabelText('Correo de su cuenta de almacenamiento'),
+    await page.findByLabelText('Correo de su cuenta de almacenamiento'),
     'gabriel@correo.example',
   );
   await userEvent.click(page.getByRole('button', { name: 'Invitar' }));
@@ -296,7 +297,11 @@ export const OpenAssignment: Story = {
   play: async (context) => {
     await pressing('Mateo Ibarra', 'Desactivar')(context);
     const dialog = within(context.canvasElement.ownerDocument.body).getByRole('dialog');
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Desactivar' }));
+    const confirm = within(dialog).getByRole('button', { name: 'Desactivar' });
+    // The button stays disabled until the core has listed the media not sent yet, so an
+    // earlier press would do nothing (D-1119).
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.click(confirm);
     await within(context.canvasElement.ownerDocument.body).findByText(
       'Mateo Ibarra tiene una asignación abierta',
     );

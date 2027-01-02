@@ -6,7 +6,7 @@
  * V1, V2 and E9). The arbiter decided these rules on 25 December 2026, reopenable (D-1114).
  */
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -234,7 +234,7 @@ describe('the count of a card given again (UC-14 V1 and V2)', () => {
 
     await user.click(screen.getByRole('button', { name: /^31 oct 2025 Recogida/u }));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.queryByRole('region', card)).toBeNull();
     });
   });
@@ -626,7 +626,7 @@ describe('the import and the interval (UC-14 E9)', () => {
 
     api.release();
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(importButton()).toBeEnabled();
     });
   });
@@ -639,7 +639,7 @@ describe('the import and the interval (UC-14 E9)', () => {
 
     expect(importButton()).toBeDisabled();
     api.release();
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(importButton()).toBeEnabled();
     });
   });

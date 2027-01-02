@@ -33,7 +33,7 @@ const CONTENTS = Object.fromEntries(MEDIA.map((view) => [view.medium, 'AAEC']));
 
 // A test that saves a sequence, reads it back and moves on walks a screen and its dialog, which
 // runs several times slower on the node's parallel checks than alone. Each of these tests may run
-// for up to 20 s, and its waits keep testing-library's 1 s (rule 10 of docs/testing.md, D-1119).
+// for up to 20 s (rule 10 of docs/testing.md, D-1119).
 const WALK = 20_000;
 
 const RECORD = '/annotation/record_sequence_answers';

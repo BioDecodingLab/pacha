@@ -1037,7 +1037,8 @@ describe('the waits of a lost connection and of missing media (UC-02 E3, E11)', 
     await waitFor(() => {
       expect(inputsOf(core, '/synchronisation/get_exchange_status')).not.toHaveLength(0);
     });
-    await screen.findByRole('alert').catch(() => undefined);
+    // No alert shows in the last case, so the wait names a short limit (rule 10 of docs/testing.md).
+    await screen.findByRole('alert', undefined, { timeout: 100 }).catch(() => undefined);
 
     await waitFor(() => {
       expect(inputsOf(core, '/media/send_sequence_to_repair')).toHaveLength(repairs);

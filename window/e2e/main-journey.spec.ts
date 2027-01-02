@@ -65,6 +65,16 @@ interface Session {
   close(): Promise<void>;
 }
 
+// «Inicio» shows its greeting once the core has answered with the pending work. The page that waits
+// for the core has no greeting.
+const expectGreeting = (page: Page): Promise<void> =>
+  expect(
+    page.getByRole('heading', {
+      level: 1,
+      name: /^(Hola|Buenos días|Buenas tardes|Buenas noches), /u,
+    }),
+  ).toBeVisible({ timeout: CORE_WORK_MS });
+
 // Each computer of the journey has its own window and its own data folder.
 async function openWindow(
   folder: string,
@@ -83,13 +93,8 @@ async function openWindow(
     await page.clock.setFixedTime(WINDOW_NOW);
     await page.setViewportSize({ width: 1440, height: 900 });
     await relayToCore(application, computer.origin, computer.key);
-    // The first screen of each window is «Inicio», whose greeting the page that waits for the
-    // core does not have.
-    const greeting = page.getByRole('heading', {
-      level: 1,
-      name: /^(Hola|Buenos días|Buenas tardes|Buenas noches), /u,
-    });
-    await expect(greeting).toBeVisible({ timeout: CORE_WORK_MS });
+    // The first screen of each window is «Inicio».
+    await expectGreeting(page);
     await expectNoViolation(page);
     const hands = withKeyboard ? keyboard(page) : pointer();
     // A computer whose disk is not locked, as the node's, is warned at each opening (UC-50
@@ -168,9 +173,13 @@ async function open({ page, hands }: Session, entry: string): Promise<void> {
 }
 
 // A screen that is open does not read again after a synchronisation, so the person leaves it and
-// opens it once more.
+// opens it once more. She leaves through «Inicio», since «Anotar» and «Revisar» may open a dialog
+// for a person who holds a batch, and that dialog takes the focus while the keyboard walks on.
+// «Inicio» opens no dialog and leaves the focus on the pressed entry, so the walk goes on once the
+// greeting shows (D-1119).
 async function openAfresh(session: Session, entry: 'Anotar' | 'Revisar'): Promise<void> {
-  await open(session, entry === 'Anotar' ? 'Revisar' : 'Anotar');
+  await open(session, 'Inicio');
+  await expectGreeting(session.page);
   await open(session, entry);
 }
 

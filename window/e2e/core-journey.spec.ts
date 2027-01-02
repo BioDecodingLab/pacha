@@ -111,13 +111,18 @@ async function expectScreen(
   });
 }
 
-// The first screen of a founder who holds a role is «Inicio», with its greeting.
+// «Inicio» shows its greeting once the core has answered with the pending work.
+const expectGreeting = (page: Page): Promise<void> =>
+  expect(
+    page.getByRole('heading', {
+      level: 1,
+      name: /^(Hola|Buenos días|Buenas tardes|Buenas noches), /u,
+    }),
+  ).toBeVisible({ timeout: CORE_WORK_MS });
+
+// The first screen of a founder who holds a role is «Inicio».
 async function expectHome(session: Session): Promise<void> {
-  const greeting = session.page.getByRole('heading', {
-    level: 1,
-    name: /^(Hola|Buenos días|Buenas tardes|Buenas noches), /u,
-  });
-  await expect(greeting).toBeVisible({ timeout: CORE_WORK_MS });
+  await expectGreeting(session.page);
   await expectScreen(session, 'home');
 }
 
@@ -140,9 +145,13 @@ async function open({ page, hands }: Session, entry: string): Promise<void> {
 }
 
 // A screen that is open does not read again after an exchange, so the person leaves it and opens
-// it once more.
+// it once more. She leaves through «Inicio», since «Anotar» and «Revisar» may open a dialog
+// for a person who holds a batch, and that dialog takes the focus while the keyboard walks on.
+// «Inicio» opens no dialog and leaves the focus on the pressed entry, so the walk goes on once the
+// greeting shows (D-1119).
 async function openAfresh(session: Session, entry: 'Anotar' | 'Revisar'): Promise<void> {
-  await open(session, entry === 'Anotar' ? 'Revisar' : 'Anotar');
+  await open(session, 'Inicio');
+  await expectGreeting(session.page);
   await open(session, entry);
 }
 

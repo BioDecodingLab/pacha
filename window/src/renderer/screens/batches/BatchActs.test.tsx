@@ -85,7 +85,7 @@ const cancelledElsewhere = (): Partial<Schemas['BatchChangeResult']> => ({
 // The walks of this file open the menu of a batch, confirm an act and wait for its result. The
 // longest takes 1.0 s alone, and the node's parallel checks can slow it past vitest's default of
 // 5 s. Rule 10 of docs/testing.md therefore gives each test up to 20 s, so the file's next walk has
-// the limit too. The waits keep testing-library's 1 s, and a walk that hangs still fails (D-1119).
+// the limit too. A walk that hangs still fails (D-1119).
 const WALK = { timeout: 20_000 };
 
 describe('an act that waits for its stamp (UC-06 V2.2, V6.2, V8.2, V9.4)', WALK, () => {

@@ -77,10 +77,10 @@ const GIB = 1024 ** 3;
 // place in the real table, so a change of the row's screen shows here; only the waits of the take
 // change, because the real ones take 3 s.
 //
-// With five runs to a processor, a timed wait for what the row shows first took up to 1.1 s, and
-// Testing Library gives it 1 s. The opening therefore ends once the fake core's answers are on
-// screen, however long the renders take, and a test then reads the row without a wait (rule 12 of
-// docs/testing.md, D-1119).
+// With five runs to a processor, a timed wait for what the row shows first took up to 1.1 s, and a
+// wait then had 1 s. The opening therefore ends once the fake core's answers are on screen, however
+// long the renders take, and a test then reads the row without a wait (rule 12 of docs/testing.md,
+// D-1119).
 async function showRow(
   core: StartCore,
   instant: boolean,
@@ -447,7 +447,7 @@ describe('the address `#/seguir/<sequence>` opens her earlier answer (UC-51 V3)'
     await takeAndStart(user);
 
     // The next canvas shows its own batch, which has nothing left in the fake core.
-    expect(await screen.findByText(TEXTS.nothingLeft, undefined, { timeout: 5000 })).toBeVisible();
+    expect(await screen.findByText(TEXTS.nothingLeft)).toBeVisible();
     expect(screen.queryByRole('heading', { name: REVISE_TEXTS.heading, hidden: true })).toBeNull();
     expect(
       screen.queryByRole('heading', { name: REVISE_TEXTS.notInBatch, hidden: true }),

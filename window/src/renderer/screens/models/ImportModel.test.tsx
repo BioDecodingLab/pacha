@@ -43,11 +43,10 @@ import { Models } from './Models.tsx';
 
 installBrowserStandIns();
 
-// The walks of this file fill the import's dialog, read a file and send it. The longest takes 0.7 to
-// 0.9 s alone, and on 24 December 2026 the node's parallel checks cut it and eight more tests at
+// The walks of this file fill the import's dialog, read a file and send it. The longest takes 0.7
+// to 0.9 s alone, and on 24 December 2026 the node's parallel checks cut it and eight more tests at
 // vitest's default of 5 s. Rule 10 of docs/testing.md therefore gives each test up to 20 s, so the
-// file's next walk has the limit too. The waits keep testing-library's 1 s, and a walk that hangs
-// still fails (D-1119).
+// file's next walk has the limit too. A walk that hangs still fails (D-1119).
 const WALK = { timeout: 20_000 };
 
 describe('opening the import (UC-28 main step 1)', WALK, () => {

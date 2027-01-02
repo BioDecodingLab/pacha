@@ -5,7 +5,7 @@
  */
 
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, userEvent, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 
 import { refusal } from './import-fixtures.ts';
 import {
@@ -168,7 +168,11 @@ export const MappingSaved: Story = {
 export const MappingUnchanged: Story = {
   play: async () => {
     await openMapping(LAB);
-    await userEvent.click(await page().findByRole('button', { name: MAPPING_TEXTS.save }));
+    const save = await page().findByRole('button', { name: MAPPING_TEXTS.save });
+    // The button stays disabled until the saved mappings and the values arrive, so an earlier
+    // press would do nothing (D-1119).
+    await waitFor(() => expect(save).toBeEnabled());
+    await userEvent.click(save);
     await expect(await page().findByRole('alert')).toBeVisible();
   },
 };

@@ -32,8 +32,8 @@ import { CHECK_TEXTS, SHORTCUT_TEXTS, TEXTS } from './texts.ts';
 const CONTENTS = Object.fromEntries(MEDIA.map((view) => [view.medium, 'AAEC']));
 
 // A test that walks the screen through a check, a dialog and a save runs several times slower on
-// the node's parallel checks than alone, so each may run for up to 20 s while its waits keep
-// testing-library's 1 s (rule 10 of docs/testing.md, D-1119).
+// the node's parallel checks than alone, so each may run for up to 20 s (rule 10 of
+// docs/testing.md, D-1119).
 const WALK = 20_000;
 
 // The keys of the boxes and tracks, which stand after the answer's acts on a sequence.

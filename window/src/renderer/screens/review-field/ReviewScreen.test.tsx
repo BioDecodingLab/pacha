@@ -69,8 +69,8 @@ function RowOfTheTest(): React.ReactNode {
 
 // Mounts the row as the window does, with the sign-in that names the person around the frame. The
 // opening ends with the core's answers on screen, because the first opening of the canvas took
-// longer than a wait's 1 s on the loaded node (rule 12 of docs/testing.md, D-1119). The first test
-// reads the field without a wait, so it fails if a timed opening returns here.
+// longer than 1 s on the loaded node, and a wait then had 1 s (rule 12 of docs/testing.md, D-1119).
+// The first test reads the field without a wait, so it fails if a timed opening returns here.
 async function arrange(setup: ReviewRowSetup = {}, hand?: FakeLocalApi): Promise<ReviewRowCore> {
   const core = new ReviewRowCore({ contents: CONTENTS, ...setup });
   const routes = new RouteTable([

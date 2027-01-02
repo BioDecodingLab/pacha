@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -94,7 +94,7 @@ async function startTheCopy(user: User, api: HoldingLocalApi): Promise<void> {
   act(() => {
     api.fake.announce(ShellList.BackgroundTasks);
   });
-  await vi.waitFor(() => {
+  await waitFor(() => {
     expect(screen.getByRole('button', { name: 'Cancelar la importación' })).toBeEnabled();
   });
 }
@@ -210,7 +210,7 @@ describe('a card given again (UC-14 V1)', () => {
     const user = await readTheCard(api);
 
     await user.click(screen.getByRole('button', { name: 'Usar 60\u00a0s' }));
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(inputsOf(api, '/media/get_card_import_preview')).toHaveLength(2);
       expect(screen.getByRole('button', { name: 'Importar y verificar' })).toBeEnabled();
     });
@@ -233,7 +233,7 @@ describe('a card given again (UC-14 V1)', () => {
     act(() => {
       api.announce(ShellList.BackgroundTasks);
     });
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Cancelar la importación' })).toBeEnabled();
     });
     await user.click(screen.getByRole('button', { name: 'Cancelar la importación' }));
@@ -358,7 +358,7 @@ describe('a card given again (UC-14 V1)', () => {
       );
 
     await importTheCard(new OneNameUnread(api));
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(inputsOf(api, '/synchronisation/get_person')).toContainEqual({
         coordinator: COORDINATOR,
         person: 'another-author',
@@ -637,7 +637,7 @@ describe('the count of the next card (UC-14 V15)', () => {
       act(() => {
         fake.announce(ShellList.BackgroundTasks);
       });
-      await vi.waitFor(() => {
+      await waitFor(() => {
         expect(screen.getByRole('button', { name: 'Cancelar la importación' })).toBeEnabled();
       });
       await user.click(screen.getByRole('button', { name: 'Cancelar la importación' }));

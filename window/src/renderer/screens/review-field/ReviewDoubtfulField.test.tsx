@@ -121,9 +121,9 @@ async function answerMargay(core: ReviewCore): Promise<void> {
   expect(core.received).toHaveLength(1);
 }
 
-// With four runs to a processor, the file's first opening of the canvas took longer than a wait's
-// 1 s. One opening before the tests pays that cost without a timed wait, and the later openings take
-// well under 1 s (rule 12 of docs/testing.md, D-1119).
+// With four runs to a processor, the file's first opening of the canvas took longer than 1 s, and a
+// wait then had 1 s. One opening before the tests pays that cost without a timed wait, and the later
+// openings take well under 1 s (rule 12 of docs/testing.md, D-1119).
 beforeAll(async () => {
   await renderWithAnswers(() => {
     arrange();

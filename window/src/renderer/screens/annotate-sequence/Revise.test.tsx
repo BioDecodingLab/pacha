@@ -3,7 +3,7 @@
  * current answer, the new one and what each field still needs (UC-02 V10 and V12 step 2).
  */
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -249,7 +249,7 @@ describe('«Mis respuestas» lists the sequences she answered (UC-02 V10 steps 1
 
     await userEvent.click(screen.getByRole('button', { name: /Responder de nuevo/u }));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(document.querySelector('.annotate-box__handle')).not.toBeNull();
     });
   });
@@ -366,7 +366,7 @@ describe('«Mis respuestas» lists the sequences she answered (UC-02 V10 steps 1
       core.announce(ShellList.Notices);
     });
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(
         screen.queryByRole('heading', { name: REVISE_TEXTS.heading, hidden: true }),
       ).toBeNull();
@@ -379,7 +379,7 @@ describe('«Mis respuestas» lists the sequences she answered (UC-02 V10 steps 1
 
     await userEvent.click(screen.getByRole('button', { name: REVISE_TEXTS.back }));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.getByRole('region', { name: TEXTS.screenLabel })).toHaveFocus();
     });
   });
@@ -427,7 +427,7 @@ describe('«Mis respuestas» lists the sequences she answered (UC-02 V10 steps 1
 
     await userEvent.click(screen.getByRole('button', { name: TEXTS.nextMedium }));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(inputsOf(core, '/media/send_sequence_to_repair')).toHaveLength(1);
     });
     expect(screen.getByRole('heading', { name: REVISE_TEXTS.heading })).toBeVisible();
@@ -460,7 +460,7 @@ describe('«Mis respuestas» lists the sequences she answered (UC-02 V10 steps 1
     givenFile(core, required(OWN_MEDIA[1]), false);
     await userEvent.click(screen.getByRole('button', { name: TEXTS.previousMedium }));
     await userEvent.click(screen.getByRole('button', { name: TEXTS.nextMedium }));
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(inputsOf(core, '/media/send_sequence_to_repair')).toHaveLength(2);
     });
   });
@@ -542,7 +542,7 @@ describe('«Mis respuestas» lists the sequences she answered (UC-02 V10 steps 1
     fireEvent.keyDown(await screen.findByRole('button', { name: /^Animal 1/u }), {
       key: 'Delete',
     });
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.getAllByRole('button', { name: TRACK_TEXTS.undo })[0]).toBeEnabled();
     });
     await userEvent.click(screen.getByRole('button', { name: REVISE_TEXTS.cancel }));
@@ -567,7 +567,7 @@ describe('«Mis respuestas» lists the sequences she answered (UC-02 V10 steps 1
       key: 'Delete',
       shiftKey: true,
     });
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(inputsOf(core, '/annotation/delete_boxes')).toHaveLength(1);
     });
     // As the core, which deletes her answer with the animal and lists the sequence no more.
@@ -678,7 +678,7 @@ describe('«Mis respuestas» lists the sequences she answered (UC-02 V10 steps 1
 
     await userEvent.click(retry);
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(inputsOf(core, path).length).toBeGreaterThan(before);
     });
   });
@@ -781,7 +781,7 @@ describe('«Responder de nuevo» opens the fields with her answer (UC-02 V10 ste
     expect(await screen.findByText(REVISE_TEXTS.savedReadOnly)).toBeVisible();
     const [recorded] = inputsOf(core, '/annotation/record_sequence_answers');
     await userEvent.click(screen.getByRole('button', { name: REVISE_TEXTS.carryOn }));
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(inputsOf(core, '/annotation/get_next_sequence').length).toBeGreaterThan(1);
     });
     expect(screen.queryByRole('heading', { name: REVISE_TEXTS.needsTitle })).toBeNull();

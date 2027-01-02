@@ -9,6 +9,29 @@ import storybook from 'eslint-plugin-storybook';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
+// The core writes some records under an identifier that the window chose, and it refuses one
+// that is not a UUID version 7 (D-580). randomUUID makes version 4, so the rule refuses it on
+// crypto, window.crypto and globalThis.crypto alike.
+const RANDOM_UUID = {
+  property: 'randomUUID',
+  message:
+    'randomUUID makes a UUID version 4, which the core refuses as a record identifier. ' +
+    'Take newRecordId of renderer/api/record-id.ts, which makes version 7 (D-580).',
+};
+
+// vitest ends each of these waits after 1 s, a limit that cut correct tests on the loaded node. The
+// waits of Testing Library have the 10 s of testing/time-limits.ts (D-1114, D-1119).
+const WAITS_OF_VITEST = [
+  { object: 'vi', property: 'waitFor' },
+  { object: 'vi', property: 'waitUntil' },
+  { object: 'expect', property: 'poll' },
+].map((wait) => ({
+  ...wait,
+  message:
+    'vitest ends this wait after 1 s, which fails correct tests on a loaded machine. ' +
+    'Take waitFor or findBy… of @testing-library/react, which have 10 s.',
+}));
+
 export default defineConfig(
   // Build output and reports are made by tools; their sources are linted. The types generated
   // from the OpenAPI document are linted too, because the pre-commit hook hands ESLint each
@@ -43,21 +66,13 @@ export default defineConfig(
   },
   storybook.configs['flat/recommended'],
   {
-    // The core writes some records under an identifier that the window chose, and it refuses one
-    // that is not a UUID version 7 (D-580). randomUUID makes version 4, so the rule refuses it on
-    // crypto, window.crypto and globalThis.crypto alike.
     files: ['src/**/*.{ts,tsx}'],
-    rules: {
-      'no-restricted-properties': [
-        'error',
-        {
-          property: 'randomUUID',
-          message:
-            'randomUUID makes a UUID version 4, which the core refuses as a record identifier. ' +
-            'Take newRecordId of renderer/api/record-id.ts, which makes version 7 (D-580).',
-        },
-      ],
-    },
+    rules: { 'no-restricted-properties': ['error', RANDOM_UUID] },
+  },
+  {
+    // ESLint keeps only the last setting of a rule for a file, so this one names randomUUID again.
+    files: ['src/renderer/**/*.test.{ts,tsx}'],
+    rules: { 'no-restricted-properties': ['error', RANDOM_UUID, ...WAITS_OF_VITEST] },
   },
   {
     // The stories of a screen, and the frames that they share, draw the sidebar in the screen's

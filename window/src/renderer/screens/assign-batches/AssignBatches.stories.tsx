@@ -2,7 +2,7 @@
 
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { type ReactNode, useState } from 'react';
-import { userEvent, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
@@ -164,6 +164,9 @@ export const Issued: Story = {
   play: async (context) => {
     await choose([3], ['Teo Lara'])(context);
     const confirm = await page().findByRole('button', { name: 'Asignar' });
+    // The button stays disabled until the core has checked the chosen people, so an earlier press
+    // would do nothing (D-1119).
+    await waitFor(() => expect(confirm).toBeEnabled());
     await userEvent.click(confirm);
     await page().findByRole('dialog', { name: 'Asignaciones emitidas' });
   },

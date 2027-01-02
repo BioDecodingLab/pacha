@@ -5,7 +5,7 @@
 
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { type ReactNode, useState } from 'react';
-import { userEvent, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 
 import type { LocalApi } from '../../api/local-api.ts';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
@@ -169,7 +169,11 @@ export const PartitionDialog: Story = {
     await press('combobox', 'Quién respondió');
     await press('option', 'Lorena Castillo');
     await press('button', 'Más filtros');
-    await press('button', 'Partir estas secuencias');
+    const cut = await page().findByRole('button', { name: 'Partir estas secuencias' });
+    // The button stays disabled until the core has listed the sequences, so an earlier press would
+    // do nothing (D-1119).
+    await waitFor(() => expect(cut).toBeEnabled());
+    await userEvent.click(cut);
     await page().findByText(/no filtra por quién respondió/u);
   },
 };
