@@ -44,6 +44,7 @@ from pacha.annotation.answering import (
     answer_counts,
     comment_readers,
     fields_in_order,
+    keeps_raised_counts,
     notice_kind,
     raised_counts,
     recent_first,
@@ -82,6 +83,7 @@ from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.taxa import RANKS, shared_group
 from pacha.annotation.consensus.validation import margin_of_error
+from pacha.annotation.consensus.whole_answers import BLANK_TERM, IS_BLANK
 from pacha.annotation.consult_reads import ConsultRows, QueueRow, by_sequence
 from pacha.annotation.consult_reads import ProposalRow as ConsultProposalRow
 from pacha.annotation.consulting import (
@@ -682,7 +684,12 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record, new_record_id, with_random_value
 from pacha.shared_kernel.seen_versions import SeenVersions
-from pacha.shared_kernel.sequence_states import field_state
+from pacha.shared_kernel.sequence_states import (
+    RowState,
+    field_state,
+    is_complete,
+    rows_by_field,
+)
 from pacha.shared_kernel.services import TrustedClock
 from pacha.shared_kernel.values import Interval, MultilingualText, PersonReading, Schedule
 from pacha.shared_kernel.views import HELD_SEQUENCES, identifier_list
@@ -1123,6 +1130,17 @@ def _refuse_another_holder(a_assignment: BatchAssignment, holder: PersonId) -> N
     if a_assignment.holder != holder:
         message = f"assignment {a_assignment.id} belongs to another person"
         raise InvalidInputError(_HOLDER_INPUT, message)
+
+
+def _refuse_contradiction(answer: SequenceAnswer) -> None:
+    # A blank says that nothing is there, so it names no animal. A camera setup mark travels on
+    # her answers, so a save without any would lose the mark silently (UC-02 main.3, V8.2).
+    if answer.blank and answer.track_answers:
+        message = "a blank names no track"
+        raise InvalidInputError(_ANSWER_INPUT, message)
+    if answer.marked_camera_setup and not (answer.blank or answer.track_answers):
+        message = "a camera setup mark needs an answer on a track or a blank"
+        raise InvalidInputError(_ANSWER_INPUT, message)
 
 
 def _refuse_answer_of_another_sequence(answer: SequenceAnswer, sequence: SequenceId) -> None:
@@ -4889,8 +4907,8 @@ class Annotation:
             track_answers: her Current answers grouped by track, each with its field, kind, value,
                 doubt and behaviour spans (C112, A80, A86, A88, A102).
             blank: true when she answered the sequence blank, with no track (UC-02 main.3).
-            marked_camera_setup: false: the conceptual model keeps no camera-setup mark (UC-02
-                V8.2).
+            marked_camera_setup: what her newest answer that says something of it says (UC-02
+                V8.2, D-421); an answer written before the mark existed says nothing (D-1093).
             raised_counts: the counts she raised above the tracks of their species, from her
                 number-field answers (C10.numberValue).
             comment: C112.comment of her answers.
@@ -4898,21 +4916,31 @@ class Annotation:
             second_look_confirmed: false: no object keeps the confirmation of a warning.
         """
         rows = self._own.connection.execute(
-            "SELECT a.id, s.track, s.field, a.answer_kind, a.comment, a.time_taken,"
-            " a.accepted_proposal, o.number_value, f.camtrap_column FROM answer a"
+            "SELECT a.id, s.track,"  # noqa: S608  # nosec B608  # Joins a constant only.
+            " s.field, a.answer_kind, a.comment, a.time_taken,"
+            f" a.accepted_proposal, o.number_value, f.camtrap_column, {IS_BLANK},"
+            " o.classification_timestamp, a.marked_camera_setup FROM answer a"
             " JOIN observation o ON o.id = a.id"
             " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
             " LEFT JOIN observation_field f ON f.id = s.field"
-            " WHERE a.classified_by = ? AND s.sequence = ? AND a.state = ? AND s.track IS NOT NULL"
+            " WHERE a.classified_by = ? AND s.sequence = ? AND a.state = ?"
+            f" AND (s.track IS NOT NULL OR {IS_BLANK})"
             " ORDER BY s.track, s.field",
             (str(annotator), str(sequence), AnswerState.CURRENT.value),
         ).fetchall()
         if not rows:
             return None
+        # A blank and answers on animals contradict each other, so what she saved last holds, and
+        # her blank ended what she said of any animal before it. The judge ends the older answers
+        # only once their records arrive (D-241, D-1091).
+        blank = bool(max(rows, key=lambda row: str(row[10]))[9])
+        newest_blank = max((str(row[10]) for row in rows if row[9]), default="")
+        setup = max(((str(row[10]), row[11]) for row in rows if row[11] is not None), default=None)
+        rows = [row for row in rows if bool(row[9]) == blank and str(row[10]) >= newest_blank]
         by_track: dict[TrackId, list[FieldAnswer]] = {}
         species_of: dict[TrackId, str] = {}
         counts_of: dict[TrackId, float] = {}
-        for row in rows:
+        for row in () if blank else rows:
             track = TrackId(UUID(str(row[1])))
             given = self._field_answers_of(row[:8])
             by_track.setdefault(track, []).extend(given)
@@ -4929,10 +4957,8 @@ class Annotation:
                 TrackAnswer(track=track, field_answers=tuple(given), behaviour_spans=())
                 for track, given in by_track.items()
             ),
-            # No record keeps a blank or a camera setup mark yet, so a saved answer holds
-            # neither (record_sequence_answers refuses both).
-            blank=False,
-            marked_camera_setup=False,
+            blank=blank,
+            marked_camera_setup=setup is not None and bool(setup[1]),
             raised_counts=raised_counts(species_of, counts_of),
             comment=comments[0] if comments else None,
             time_on_screen=max(
@@ -11513,14 +11539,14 @@ class Annotation:
                 track (UC-02 V15.3, UC-02 V10.3, UC-48 E4, I-52).
             IndividualMergedOrDeleted: An individual she chose is merged into another, or deleted
                 (UC-48 E5, D-1015).
-            NotImplementedError: A track names an individual, or the answer is a blank or carries a
-                camera setup mark or a raised count, which wait for their tasks (D-1114).
+            NotImplementedError: A track names an individual, which waits for its task (D-1114).
             NoRoomForAnswers: The computer has less than 500 MB free (UC-10 E7, D-593).
         """
         # A broken P2 or P4 raises UnknownIdentifierError for an assignment, a field of the
         # sequence or a value that does not exist, and InvalidInputError for an answer of another
         # sequence or one that mixes what a field takes; the local API answers both as refusals.
         _refuse_answer_of_another_sequence(answer, sequence)
+        _refuse_contradiction(answer)
         # The checks follow the lanes of fragment F1 in the sequence diagram, and each refusal
         # writes nothing. The room comes last, because it belongs to the computer and the
         # contract's own exceptions say more to her (D-593).
@@ -11538,10 +11564,12 @@ class Annotation:
         if a_assignment.leaves_asked_field_blank(answer, roles):
             message = "a track she answers lacks an answer to a field that the batch asks"
             raise FieldWithoutAnswer(message)
-        self._refuse_parts_not_built(answer)
+        self._refuse_lost_raise(answer)
         self._refuse_answers_without_room()
         made_at = self._clock.now()
         records: list[Record] = []
+        if answer.blank:
+            records.extend(self._blank_records(annotator, a_assignment, answer, made_at))
         for track_answer in answer.track_answers:
             records.extend(
                 self._track_records(annotator, a_assignment, answer, track_answer, made_at)
@@ -14428,7 +14456,7 @@ class Annotation:
                 classification_timestamp=made_at,
                 comment=answer.comment,
                 time_taken=answer.time_on_screen,
-            )
+            ).of_camera_setup(marked=answer.marked_camera_setup)
             answers.append(new_answer)
             records.extend(
                 self._answer_records(
@@ -14444,10 +14472,52 @@ class Annotation:
         )
         return [*created, *records]
 
+    def _blank_records(
+        self,
+        annotator: PersonId,
+        a_assignment: BatchAssignment,
+        answer: SequenceAnswer,
+        made_at: dt.datetime,
+    ) -> list[Record]:
+        """Make the record of a blank, which is one answer on the whole sequence.
+
+        A blank is the value of the fixed field «Tipo de observación» whose Camtrap DP term is
+        «blank», and it names no track. The field is PACHA's own, so the batch need not ask it
+        (UC-02 main.3, D-1114).
+        """
+        field = self._find_type_field()
+        (value,) = self._own.connection.execute(
+            "SELECT id FROM field_value WHERE field = ? AND camtrap_term = ?",
+            (str(field), BLANK_TERM),
+        ).fetchone()
+        created: list[Record] = []
+        a_field = self._find_created_field(answer.sequence, field, None)
+        if a_field is None:
+            a_field = FieldOfASequence.create(None, answer.sequence, self._answer_rules(field))
+            created.append(self._field_record(a_field, annotator, made_at))
+        blank = a_assignment.answer_field(
+            annotator,
+            a_field,
+            (
+                FieldAnswer(
+                    field=field,
+                    kind=AnswerKind.VALUE,
+                    value=str(value),
+                    doubt=None,
+                    origin=AnswerOrigin.CHOSEN_BY_ANNOTATOR,
+                    model=None,
+                ),
+            ),
+            classification_timestamp=made_at,
+            comment=answer.comment,
+            time_taken=answer.time_on_screen,
+        ).of_camera_setup(marked=answer.marked_camera_setup)
+        return [*created, self._own_record(blank, annotator, made_at)]
+
     def _find_created_field(
-        self, sequence: SequenceId, field: ObservationFieldId, track: TrackId
+        self, sequence: SequenceId, field: ObservationFieldId, track: TrackId | None
     ) -> FieldOfASequence | None:
-        """Read the field of a sequence that an earlier act created for the track.
+        """Read the field that an earlier act created for a track or for the whole sequence.
 
         A refused record creates no field, because it stays in the history without effect
         (D-370). From a refusal until another record of the field or an answer to it counts, each
@@ -14457,16 +14527,16 @@ class Annotation:
         Args:
             sequence: The sequence.
             field: The observation field.
-            track: The track.
+            track: The track, or None for the whole sequence.
 
         Returns:
             The field, or None while it has no row, or while one of its records was refused and
             neither another record of it nor an answer to it counts yet.
         """
         created = self._own.connection.execute(
-            "SELECT 1 FROM field_of_a_sequence WHERE sequence = ? AND field = ? AND track = ?"
+            "SELECT 1 FROM field_of_a_sequence WHERE sequence = ? AND field = ? AND track IS ?"
             " AND (refused = 0 OR arrived_at IS NOT NULL)",
-            (str(sequence), str(field), str(track)),
+            (str(sequence), str(field), None if track is None else str(track)),
         ).fetchone()
         return None if created is None else self._find_field_of(sequence, field, track)
 
@@ -14694,12 +14764,21 @@ class Annotation:
             message = "an answer on an individual waits for the task that records it"
             raise NotImplementedError(message)
 
-    def _refuse_parts_not_built(self, answer: SequenceAnswer) -> None:
-        # A blank, a camera setup mark and a raised count come with the boxes and tracks of a later
-        # task, which decides their records. Refusing them keeps her work from being lost silently.
-        if answer.blank or answer.marked_camera_setup or answer.raised_counts:
-            message = "a blank, a camera setup mark or a raised count waits for its task"
-            raise NotImplementedError(message)
+    def _refuse_lost_raise(self, answer: SequenceAnswer) -> None:
+        # The record keeps a raised count as the count of each animal of its species, so a raise
+        # that the animals do not repeat would be lost without a word (UC-02 E5, D-1114).
+        if not answer.raised_counts:
+            return
+        columns = {
+            ObservationFieldId(UUID(str(field))): str(column)
+            for field, column in self._own.connection.execute(
+                "SELECT id, camtrap_column FROM observation_field WHERE camtrap_column IN (?, ?)",
+                (SPECIES_COLUMN, COUNT_COLUMN),
+            )
+        }
+        if not keeps_raised_counts(answer, columns):
+            message = "a raised count must stand as the count of every animal of its species"
+            raise InvalidInputError(_ANSWER_INPUT, message)
 
     def _refuse_answers_without_room(self) -> None:
         # Below 500 MB free, PACHA refuses new answers, labels and comments until room is freed,
@@ -14937,7 +15016,8 @@ class Annotation:
         rows = connection.execute(
             "SELECT a.id, f.id, f.track, a.assignment, o.classification_timestamp, a.answer_kind,"
             " o.number_value, a.comment, a.time_taken, a.time_estimated, a.state, o.arrived_at,"
-            " a.accepted_from FROM answer a JOIN observation o ON o.id = a.id"
+            " a.accepted_from, a.marked_camera_setup FROM answer a"
+            " JOIN observation o ON o.id = a.id"
             " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
             " WHERE a.classified_by = ? AND f.sequence = ? AND f.field = ?"
             " AND a.id NOT IN (SELECT removed FROM removal_record)"
@@ -14971,6 +15051,7 @@ class Annotation:
                 holds_people=False,
                 accepted_proposals=frozenset(ObservationId(UUID(str(p[0]))) for p in linked),
                 time_estimated=bool(row[9]),
+                marked_camera_setup=None if row[13] is None else bool(row[13]),
             )
             read.append(_HerAnswer(answer, AnswerState(str(row[10])), row[11] is not None))
         return read
@@ -15725,7 +15806,6 @@ class Annotation:
             )
             for field in sorted(asked, key=str)
         )
-        complete = sum(1 for s in counted if all(_is_final(tables[f].get(s)) for f in asked))
         # A field that nobody answered has no row and still needs answers, so the count reads the
         # work left of the sequences that the batch holds, never the stored rows alone (UC-07
         # step 2). A sequence that the batch freed as complete needs no more answers.
@@ -15734,10 +15814,36 @@ class Annotation:
             tuple(held),
             tuple(shown),
             (),
-            complete / len(counted) if counted else 0.0,
+            self._count_complete(asked, counted) / len(counted) if counted else 0.0,
             sum(each.still_needed for each in needs),
         )
         return asked, members, progress
+
+    def _count_complete(
+        self, asked: frozenset[ObservationFieldId], counted: Collection[SequenceId]
+    ) -> int:
+        """Count the sequences of an annotation batch that ask nobody more (UC-06 main.4).
+
+        The rows of a track that joined another stay out, as they do of the progress of each field.
+        The count reads the fields that the batch does not ask too, since the observation type
+        decides whether a sequence is Final as blank (D-277).
+        """
+        rows = self._own.connection.execute(
+            "SELECT f.sequence, f.field,"  # noqa: S608  # nosec B608  # Fixed text, no value.
+            " f.state, f.final_blank FROM field_of_a_sequence f"
+            " WHERE f.sequence IN (SELECT value FROM json_each(?))"
+            f" AND {joined_no_other('f')}",
+            (identifier_list(counted),),
+        )
+        states: defaultdict[str, list[tuple[ObservationFieldId, RowState]]] = defaultdict(list)
+        for sequence, field, state, blank in rows:
+            states[str(sequence)].append(
+                (
+                    ObservationFieldId(UUID(str(field))),
+                    RowState(FieldState(str(state)), final_blank=bool(blank)),
+                )
+            )
+        return sum(1 for each in counted if is_complete(asked, rows_by_field(states[str(each)])))
 
     def _review_figures(
         self, batches: Sequence[BatchId], held: Collection[SequenceId] | None = None

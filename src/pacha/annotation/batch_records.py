@@ -35,13 +35,14 @@ from pacha.shared_kernel.identifiers import (
     AssignmentId,
     BatchId,
     FieldOfASequenceId,
+    ObservationFieldId,
     ObservationId,
     PersonId,
     RecordId,
     SequenceId,
 )
 from pacha.shared_kernel.records import Record, Verdict
-from pacha.shared_kernel.sequence_states import field_state
+from pacha.shared_kernel.sequence_states import RowState, StatesByField, is_complete, rows_by_field
 from pacha.shared_kernel.values import ArrivalKey
 from pacha.shared_kernel.views import identifier_list
 
@@ -77,21 +78,59 @@ _ASSIGNMENTS: Final = (
 )
 
 # A field or a removal that waits is on its author's computer alone, and a refused record creates
-# no field (D-370). The rule therefore reads a field from its arrival on, and it leaves out the
-# rows of an ended track from the arrival of that track's removal on. A freeing then completes the
-# same assignments on every computer (C52 of D-1079).
-ASKED_FIELDS: Final = (
-    "SELECT id, state FROM field_of_a_sequence WHERE sequence = ? AND field IN"
-    " (SELECT observation_field FROM annotation_batch_asked_fields WHERE annotation_batch = ?)"
-    " AND arrived_at IS NOT NULL"
+# no field (D-370). A field therefore enters the sequence's state at its arrival, and the rows of
+# an ended track leave it at the arrival of that track's removal. A freeing then completes the same
+# assignments on every computer (C52 of D-1079). The statement reads every field of the sequence,
+# since the observation type decides whether the sequence is a blank also in a batch that does not
+# ask it (D-277).
+STATES_OF_SEQUENCE: Final = (
+    "SELECT s.id, s.field, s.state, s.final_blank FROM field_of_a_sequence s"
+    " WHERE s.sequence = ?"
+    " AND s.arrived_at IS NOT NULL"
     " AND NOT EXISTS (SELECT 1 FROM removal_record r"
-    "  WHERE r.removed = field_of_a_sequence.track AND r.arrived_at IS NOT NULL)"
+    " WHERE r.removed = s.track AND r.arrived_at IS NOT NULL)"
 )
-"""The arrived rows of the fields that a batch asks of one sequence, with their states.
+"""Each row that decides whether a sequence is complete in a batch, with its field, its state and
+whether it is Final as blank.
 
-A sequence is complete in its batch when these rows are Final together, which completes an
-assignment and which the rule page's preview reads as well (D-690).
+The rule page's preview reads the same rows, to tell which sequences a version would complete.
 """
+
+
+def states_of(connection: sqlite3.Connection, sequence: SequenceId) -> StatesByField:
+    """Read the rows that decide whether a sequence is complete in the batches that hold it.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        sequence: The sequence.
+
+    Returns:
+        The arrived rows of each of its fields, without those of an ended track.
+    """
+    return rows_by_field(
+        (
+            ObservationFieldId(uuid.UUID(str(field))),
+            RowState(FieldState(str(state)), final_blank=bool(blank)),
+        )
+        for _, field, state, blank in connection.execute(STATES_OF_SEQUENCE, (str(sequence),))
+    )
+
+
+def asked_by(connection: sqlite3.Connection, batch: BatchId) -> frozenset[ObservationFieldId]:
+    """Read the observation fields that an annotation batch asks now.
+
+    Args:
+        connection: The connection to Annotation's own file.
+        batch: The batch.
+
+    Returns:
+        The fields; none for a review batch, which holds doubtful fields.
+    """
+    rows = connection.execute(
+        "SELECT observation_field FROM annotation_batch_asked_fields WHERE annotation_batch = ?",
+        (str(batch),),
+    )
+    return frozenset(ObservationFieldId(uuid.UUID(str(field))) for (field,) in rows)
 
 
 def answered_by(connection: sqlite3.Connection, holder: str, sequence: SequenceId) -> bool:
@@ -556,10 +595,10 @@ class Coverage:
     UC-02 E10). The assignments that arrived before the freeing narrow when the freeing arrives. A
     take that arrives after the freeing narrows when it arrives, because the freeing found no
     assignment of it to narrow. Either way the stamp of the later arrival completes the assignment.
-    A sequence is left for the assignment's person while that person has not answered it and some
-    field the batch asks of it is not yet Final. ``sequences_to_answer`` also keeps an answered
-    sequence that the person left open with unsaved work, which no record tells and only that
-    person's own computer knows.
+    A sequence is left for the assignment's person while that person has not answered it and it is
+    not complete (``is_complete``). ``sequences_to_answer`` also keeps an answered sequence that the
+    person left open with unsaved work, which no record tells and only that person's own computer
+    knows.
     """
 
     def __init__(self, connection: sqlite3.Connection) -> None:
@@ -620,6 +659,7 @@ class Coverage:
         rows: list[tuple[object, ...]],
     ) -> None:
         held = self._still_held(batch)
+        asked = asked_by(self._connection, batch)
         complete: dict[SequenceId, bool] = {}
         for identifier, holder, column in rows:
             covered, arrived = BatchAssignment.read_column(str(column))
@@ -632,7 +672,7 @@ class Coverage:
             # sequence was freed keeps its coverage and still completes below.
             if rest:
                 self._cover(str(identifier), str(column), rest)
-            if not self._left(batch, str(holder), rest & held, complete):
+            if not self._left(asked, str(holder), rest & held, complete):
                 self._complete(str(identifier), arrival)
 
     def _still_held(self, batch: BatchId) -> frozenset[SequenceId]:
@@ -655,27 +695,20 @@ class Coverage:
 
     def _left(
         self,
-        batch: BatchId,
+        asked: frozenset[ObservationFieldId],
         holder: str,
         sequences: frozenset[SequenceId],
         complete: dict[SequenceId, bool],
     ) -> bool:
         for sequence in sequences:
             if sequence not in complete:
-                complete[sequence] = self._complete_sequence(batch, sequence)
+                complete[sequence] = is_complete(asked, states_of(self._connection, sequence))
             if not complete[sequence] and not self._answered_by(holder, sequence):
                 return True
         return False
 
     def _answered_by(self, holder: str, sequence: SequenceId) -> bool:
         return answered_by(self._connection, holder, sequence)
-
-    def _complete_sequence(self, batch: BatchId, sequence: SequenceId) -> bool:
-        states = [
-            FieldState(str(row[1]))
-            for row in self._connection.execute(ASKED_FIELDS, (str(sequence), str(batch)))
-        ]
-        return field_state(states) is FieldState.FINAL
 
     def _complete(self, assignment: str, arrival: ArrivalKey) -> None:
         # The assignment completes at the stamp at which nothing was first left for its person

@@ -52,6 +52,7 @@ from pacha.media.tables import (
     PhotoTransferRow,
     RowRecordRow,
     SequenceRow,
+    SetupSequenceRow,
     VerifiedCopyRow,
 )
 from pacha.shared_kernel.dtos import BackupRequest
@@ -1618,6 +1619,29 @@ def card_media(card: CardId) -> list[domain.CardMedium]:
         The media, in the order of their paths in the store.
     """
     return _media_where(CardMediumRow.card == str(card))
+
+
+def marked_setups(media: Iterable[domain.CardMedium]) -> frozenset[MediaId]:
+    """Pick the media that show the setup of their camera. Call it inside ``own.bound()``.
+
+    A coordinator marks a medium at its import, and its record keeps that mark. An annotator marks
+    a whole sequence, whose mark holds while her answer does, so the medium's row and its later
+    records never take it: the mark follows the sequence that holds the medium now (UC-14 E4.1,
+    UC-02 V8.2, D-421).
+
+    Args:
+        media: The media.
+
+    Returns:
+        The identifiers of the media that carry either mark.
+    """
+    # pylint: disable-next=not-an-iterable  # Pylint cannot infer Peewee's query classes.
+    marked = {row.sequence for row in SetupSequenceRow.select()}
+    return frozenset(
+        medium.id
+        for medium in media
+        if medium.marked_camera_setup or str(medium.sequence) in marked
+    )
 
 
 def media_named(media: Iterable[MediaId]) -> list[domain.CardMedium]:

@@ -62,6 +62,10 @@ class FieldHistory:
             field becomes Final. Every spell ends too when a flag, an answer coarser than its own
             group accepts or a sensitive species gives the reason instead, since one reason is
             enough.
+        disputed: The latest spell in which the field held a blank that an animal disputed and no
+            expert or specialist had answered, or None. The blank sweep asks an expert whatever the
+            annotators answer, so the spell runs on once the field is Final, as a blank or as an
+            animal (D-277, UC-02 V6).
         reopened_by_expert: Whether an answer of an expert or a specialist took the field out of
             Final, which it has not reached again. Such a field waits for the other experts and
             takes no annotator, whichever reason the queue gives (D-943).
@@ -71,6 +75,7 @@ class FieldHistory:
     flag: Spell | None = None
     sensitive: Spell | None = None
     disagreement: Spell | None = None
+    disputed: Spell | None = None
     reopened_by_expert: bool = False
 
 
@@ -90,11 +95,27 @@ class Waits:
             number of annotators' answers that the rule sets (D-986), and for a field that an
             expert's or a specialist's answer took out of Final, until it is Final again (UC-19
             E7.1, D-943).
+        disputed: For a blank that an animal disputes, until an expert or a specialist answers
+            (D-277).
     """
 
     flag: bool
     sensitive: bool
     disagreement: bool
+    disputed: bool
+
+    @staticmethod
+    def for_the_blank_sweep(answers: Iterable[CountedAnswer], *, disputed: bool) -> bool:
+        """Tell whether a disputed blank still waits for the one expert whom the sweep asks (D-277).
+
+        Args:
+            answers: The answers that had arrived.
+            disputed: Whether an animal disputed a blank among them.
+
+        Returns:
+            True until an expert or a specialist answers the field, whatever her answer.
+        """
+        return disputed and not any(given.role in EXPERT_ROLES for given in answers)
 
 
 @dataclass(frozen=True)

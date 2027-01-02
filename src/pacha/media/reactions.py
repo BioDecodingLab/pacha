@@ -30,7 +30,7 @@ import json
 import uuid
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Protocol
 
 import peewee
 from pydantic import JsonValue
@@ -41,20 +41,26 @@ from pacha.media.tables import (
     CardMediumRow,
     HeldSequenceRow,
     RowRecordRow,
+    SetupSequenceRow,
     TakenBatchRow,
 )
+from pacha.shared_kernel.bus import RecordHandler, reaction_name
 from pacha.shared_kernel.files import OwnRows, to_column
+from pacha.shared_kernel.identifiers import SequenceId
 from pacha.shared_kernel.records import Record, Verdict
 from pacha.shared_kernel.values import ArrivalKey
 
 type _HoldOf = Callable[[Mapping[str, JsonValue]], tuple[SequenceHold, JsonValue]]
+
+ANSWER: Final = "Answer"
+"""Annotation's record of a person's answer, which changes the answers of its own sequence alone."""
 
 # What each of Annotation's record types holds, and the key of its body that names the batch.
 # A new kind of hold is one line here: subscriber.HANDLERS gives every key of this table its
 # handler, so nothing else changes (C13 of D-1066).
 HOLDS: Final[Mapping[str, _HoldOf]] = MappingProxyType(
     {
-        "Answer": lambda _: (SequenceHold.ANSWERED, None),
+        ANSWER: lambda _: (SequenceHold.ANSWERED, None),
         "BatchMembership": lambda body: (SequenceHold.IN_OPEN_BATCH, body.get("batch")),
         "HeldField": lambda body: (SequenceHold.IN_OPEN_BATCH, body.get("review_batch")),
     }
@@ -207,6 +213,92 @@ def _is_distance(value: JsonValue) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     return value > 0
+
+
+CHANGES_OF_ANSWERS: Final = (ANSWER, "Discard", "LateActsDecision", "RemovalRecord", TAKE)
+"""Annotation's records that may change which answers are in force: an answer, its discard, a
+coordinator's decision to count late answers, the removal of a track with its answers, and a take
+that arrives after its answers and shows that they may not count (UC-10 E23)."""
+
+
+class CameraSetupReads(Protocol):
+    """What Media reads of Annotation's answers on camera setups."""
+
+    def sequences_of_camera_setup(self) -> frozenset[SequenceId]:
+        """Name the sequences that an answer in force marks as the setup of a camera."""
+        ...
+
+    def is_camera_setup(self, sequence: SequenceId) -> bool:
+        """Tell whether an answer in force marks a sequence as the setup of a camera."""
+        ...
+
+
+class CameraSetupHandler:
+    """Keeps the sequences that an answer in force marks as the setup of their camera (D-421).
+
+    Annotation judges which answers count, so the handler reads the marks through Annotation's view
+    and writes them into Media's own file (D-1056, D-1057). The start subscribes Annotation before
+    Media, so the view already holds the record's effect, and a second handing of a record writes
+    the same rows (C52 of D-1079).
+
+    A replay hands on a season's answers again, so an answer reads the mark of its own sequence
+    alone. Every other record writes the whole list, since it may move several marks: a discard may
+    bring back an older answer, whose sequence it does not name.
+    """
+
+    def __init__(
+        self, own: OwnRows, answers: CameraSetupReads, inner: RecordHandler | None = None
+    ) -> None:
+        """Keep the module's own file, the view and the handler that reads the record first.
+
+        Args:
+            own: The module's own file, inside whose transaction the subscriber calls handle.
+            answers: Annotation's view of the answers.
+            inner: Media's other handler of the same record type, or None.
+        """
+        self._own = own
+        self._answers = answers
+        self._inner = inner
+
+    @property
+    def reaction(self) -> str:
+        """The name of the rows that the handler derives, with the handler that runs first.
+
+        A change of the first handler thus replays the records, as it does where it runs alone
+        (C13 of D-1066).
+        """
+        name = f"{CameraSetupHandler.__module__}.{CameraSetupHandler.__qualname__}"
+        return name if self._inner is None else f"{name}, after {reaction_name(self._inner)}"
+
+    def handle(self, record: Record, arrival: ArrivalKey | None) -> None:
+        """Hand the record on, then write the marks that it may move once it has arrived.
+
+        Args:
+            record: Annotation's record.
+            arrival: The record's arrival key, or None while it waits, when it changes no answer
+                in force.
+        """
+        if self._inner is not None:
+            self._inner.handle(record, arrival)
+        if arrival is None:
+            return
+        reached = SetupSequenceRow.select()
+        if record.type == ANSWER:
+            answered = _identifier(record.body.get("sequence"))
+            if answered is None:
+                # The arrival check judges a malformed body; a handler that raised on it would hold
+                # back every later record of the subscriber.
+                return
+            is_marked = self._answers.is_camera_setup(SequenceId(uuid.UUID(answered)))
+            marked = {answered} if is_marked else set()
+            reached = reached.where(SetupSequenceRow.sequence == answered)
+        else:
+            marked = {str(sequence) for sequence in self._answers.sequences_of_camera_setup()}
+        kept = {row.sequence for row in reached}
+        # pylint: disable-next=no-value-for-parameter  # Pylint cannot infer Peewee's query classes.
+        SetupSequenceRow.delete().where(SetupSequenceRow.sequence.in_(kept - marked)).execute()
+        for sequence in marked - kept:
+            SetupSequenceRow.create(sequence=sequence)
 
 
 REFERENCE_PHOTO: Final = "ReferencePhoto"

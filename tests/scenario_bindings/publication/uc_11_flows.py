@@ -15,7 +15,6 @@ from typing import Final
 from pacha.publication.errors import PackageFailsValidation
 from pacha.shared_kernel.dtos import ExportScope
 from pacha.shared_kernel.enumerations import (
-    CaptureMethod,
     ExportLeftOutReason,
     ExportProblemKind,
     ExportPurpose,
@@ -27,8 +26,9 @@ from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import SurveyId
 from pacha.shared_kernel.own_lock import open_file
 from tests.acceptance.steps.scenario import Step
+from tests.scenario_bindings.publication.season_photos import arrange_still, show_people
 from tests.scenario_bindings.publication.uc_11_world import ExportWorld
-from tests.support.export_scope import PERSON_TRACK, WEST
+from tests.support.export_scope import WEST
 from tests.support.publication_season import moment
 
 PASSWORD: Final = "an invented password"  # noqa: S105  # A test value, never a secret.
@@ -212,37 +212,9 @@ def _organisation_allowed_people_files(world: ExportWorld, found: re.Match[str])
 
 
 def _media_show_people(world: ExportWorld, found: re.Match[str]) -> None:
-    # The season holds one medium of the person track, and the scenario holds more of them.
-    more = int(found["number"]) - 1
-    season = world.season
-    for number in range(more):
-        medium = uuid.UUID(int=500_000 + number)
-        world.files.arrange(
-            Module.MEDIA, "media", {"id": medium, "kind": "still", "file_state": "available"}
-        )
-        world.files.arrange(
-            Module.MEDIA,
-            "card_medium",
-            {
-                "id": medium,
-                "file_name": f"PERSON_{number:04d}.JPG",
-                "capture_method": CaptureMethod.ACTIVITY_DETECTION,
-                "timestamp": moment(12, 10 + number % 40),
-                "camera_timestamp": moment(12, 10 + number % 40),
-                "deployment": season.east,
-                "sequence": season.person,
-                "store_path": f"cards/PERSON_{number:04d}.JPG",
-            },
-        )
-        world.files.arrange(
-            Module.ANNOTATION,
-            "bounding_box",
-            {"medium": medium, "track": PERSON_TRACK, "observation": uuid.uuid4()},
-        )
-        world.files.arrange(
-            Module.ANNOTATION, "not_public_mark", {"medium": medium, "lifted": False}
-        )
-    world.notes["people"] = more + 1
+    count = int(found["number"])
+    show_people(world, count)
+    world.notes["people"] = count
 
 
 def _exports_with_files(world: ExportWorld, found: re.Match[str]) -> None:
@@ -503,27 +475,10 @@ E4_THEN = table_of(
 
 
 def _photos_missing(world: ExportWorld, found: re.Match[str]) -> None:
-    season = world.season
     missing = int(found["number"])
     for number in range(missing):
-        medium = uuid.UUID(int=600_000 + number)
-        world.files.arrange(
-            Module.MEDIA, "media", {"id": medium, "kind": "still", "file_state": "available"}
-        )
-        world.files.arrange(
-            Module.MEDIA,
-            "card_medium",
-            {
-                "id": medium,
-                "file_name": f"CAM07_{number:04d}.JPG",
-                "capture_method": CaptureMethod.ACTIVITY_DETECTION,
-                "timestamp": moment(14, number % 50),
-                "camera_timestamp": moment(14, number % 50),
-                "deployment": season.east,
-                "sequence": season.genus,
-                "store_path": f"cards/CAM07_{number:04d}.JPG",
-            },
-        )
+        medium, taken_at = uuid.UUID(int=600_000 + number), moment(14, number % 50)
+        arrange_still(world, medium, world.season.genus, f"CAM07_{number:04d}.JPG", taken_at)
     world.notes["missing"] = missing
 
 

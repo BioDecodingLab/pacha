@@ -199,16 +199,17 @@ class VoteScene:
     arrived: list[Record] = field(default_factory=list)
 
     @classmethod
-    def found(cls, world: PartitionWorld) -> Self:
+    def found(cls, world: PartitionWorld, *, sequences: int = 1) -> Self:
         """Found the organisation and cut its batch, with no answer yet.
 
         Args:
             world: A fresh world.
+            sequences: How many sequences the batch holds; the first one carries the animal.
 
         Returns:
             The scene; the founding and the first take have arrived.
         """
-        answers = AnswerScene.take(world)
+        answers = AnswerScene.take(world, sequences=sequences)
         with world.by_hand() as rows:
             rows.execute(
                 "UPDATE observation_field SET several_values = 0 WHERE id = ?",

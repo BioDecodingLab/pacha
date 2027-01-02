@@ -21,8 +21,8 @@ expert receives the same fields in one batch (UC-06 V5.3).
 The check counts, draws and holds only what every computer holds alike: the fields whose record
 arrived, on tracks that no arrived removal ended. A field with restricted readers stays out, since
 its answers reach only the computers of its readers (D-360, D-955). The file keeps each sequence
-whose fields are then all Final, unless a coordinator withdrew it (D-537), and the surveys of the
-annotation batches that hold it, so an arrival counts without reading every field again (QA-8).
+that is then Final, unless a coordinator withdrew it (D-537), and the surveys of the annotation
+batches that hold it, so an arrival counts without reading every field again (QA-8).
 
 Every active expert takes part by default. Once a coordinator chose, the experts she chose take
 part, with every expert who joined after her setting arrived, since she could not choose them; a
@@ -74,6 +74,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     SurveyId,
 )
+from pacha.shared_kernel.sequence_states import RowState, is_complete, rows_by_field
 from pacha.shared_kernel.values import ArrivalKey, Interval
 
 ExpertsCheckId = NewType("ExpertsCheckId", uuid.UUID)
@@ -100,7 +101,7 @@ CHECK_TABLES: Final = (
 # (D-370). A field therefore counts from its arrival on, which a record of the field gives or,
 # after a refusal, the first answer to it that counts.
 _FIELDS_OF_SEQUENCE: Final = (
-    "SELECT f.id, f.field, f.state, o.organisation FROM field_of_a_sequence f"
+    "SELECT f.id, f.field, f.state, f.final_blank, o.organisation FROM field_of_a_sequence f"
     " JOIN observation_field o ON o.id = f.field"
     " WHERE f.sequence = ? AND f.arrived_at IS NOT NULL"
     " AND NOT EXISTS (SELECT 1 FROM removal_record r"
@@ -274,7 +275,8 @@ class _CheckedField:
     """One field of a sequence that the check reads, since every computer holds it alike."""
 
     field: FieldOfASequenceId
-    state: FieldState
+    observation_field: ObservationFieldId
+    state: RowState
     organisation: OrganisationId
 
 
@@ -360,23 +362,32 @@ class ExpertsChecks:
         # The organisation of a Final sequence, or None while the check may not draw it.
         if self._connection.execute(_WITHDRAWN, (str(sequence),)).fetchone() is not None:
             return None
-        fields = self._fields_of(sequence)
-        if not fields or any(each.state is not FieldState.FINAL for each in fields):
-            return None
-        return fields[0].organisation
+        fields = self._final_fields_of(sequence)
+        return fields[0].organisation if fields else None
 
-    def _fields_of(self, sequence: SequenceId) -> list[_CheckedField]:
-        return [
+    def _final_fields_of(self, sequence: SequenceId) -> list[_CheckedField]:
+        """Give the fields that the check asks on a sequence, none while it is not Final.
+
+        A sequence that is Final as blank may keep the rows of an animal that its author or a
+        coordinator took back. They hold no answer that an expert's own one could be compared
+        with, so the check asks the blank alone (D-277, UC-02 V10).
+        """
+        rows = [
             _CheckedField(
                 FieldOfASequenceId(uuid.UUID(str(field))),
-                FieldState(str(state)),
+                ObservationFieldId(uuid.UUID(str(observation_field))),
+                RowState(FieldState(str(state)), final_blank=bool(blank)),
                 OrganisationId(uuid.UUID(str(organisation))),
             )
-            for field, observation_field, state, organisation in self._connection.execute(
+            for field, observation_field, state, blank, organisation in self._connection.execute(
                 _FIELDS_OF_SEQUENCE, (str(sequence),)
             ).fetchall()
             if self._is_open(ObservationFieldId(uuid.UUID(str(observation_field))))
         ]
+        states = rows_by_field((each.observation_field, each.state) for each in rows)
+        if not is_complete(states, states):
+            return []
+        return [each for each in rows if each.state.state is FieldState.FINAL]
 
     def _is_open(self, field: ObservationFieldId) -> bool:
         # The field's row shows its author a restriction that still waits, so the versions that
@@ -530,7 +541,7 @@ class ExpertsChecks:
         if drawn:
             # A batch names one survey at most, so a check of several names none.
             survey = next(iter(campaigns)) if not whole and len(campaigns) == 1 else None
-            fields = [each.field for one in drawn for each in self._fields_of(one)]
+            fields = [each.field for one in drawn for each in self._final_fields_of(one)]
             for expert in sorted(part, key=str):
                 self._write_batch(check, expert, survey, arrival, fields)
 
@@ -556,7 +567,7 @@ class ExpertsChecks:
         return frozenset(
             sequence
             for sequence in finals & shown.keys()
-            if any(each.field in shown[sequence] for each in self._fields_of(sequence))
+            if any(each.field in shown[sequence] for each in self._final_fields_of(sequence))
         )
 
     def _write_batch(

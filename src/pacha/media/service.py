@@ -1935,6 +1935,7 @@ class MediaService:
             deployment = self._ports.visits.find_deployment(deployment_id)
             with self._own.bound():
                 media = records.card_media(found.id)
+                setups = records.marked_setups(media)
             chosen = medium_of_each_path(media, deployment.period)
             shown = {path: medium.camera_timestamp for path, medium in chosen.items()}
             numbering = camera_numbering(shown)
@@ -1950,7 +1951,7 @@ class MediaService:
                     time_shown=medium.camera_timestamp,
                 )
                 for medium in sorted(media, key=lambda medium: place[medium.card_path])
-                if medium.marked_camera_setup
+                if medium.id in setups
             ]
             errors = self._visit_answers(deployment_id, found.taken_out_at)
         entries = self._ports.visits.entry_control_photos(deployment_id)

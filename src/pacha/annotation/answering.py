@@ -8,7 +8,7 @@ assignment. Each function is pure, so a unit test checks it without a file.
 
 import datetime as dt
 import unicodedata
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Final
@@ -74,9 +74,11 @@ class OwnStanding:
     Attributes:
         answered: Whether she has a Current answer on it that a coordinator did not discard
             (D-521).
-        complete: Whether every field the batch asks of it is Final (UC-02 main.1).
+        complete: Whether every field the batch asks of it is Final or spared by a Final blank
+            (``is_complete``, UC-02 main.1, D-277).
         flagged: Whether one of her Current answers on it carries a flag (UC-02 V4).
-        tracks: How many tracks the sequence has; a sequence answered with none is a blank.
+        blank: Whether she says that it shows nothing: she saved a blank last (UC-02 main.3), or a
+            removal ended every track of it (UC-02 V7.4).
         in_repair: Whether a medium of the sequence is unreadable now, so nobody answers it
             (UC-02 E1.2, D-301).
         last_returned_at: When its last repair ended, or None when it never left repair.
@@ -85,14 +87,14 @@ class OwnStanding:
     answered: bool
     complete: bool
     flagged: bool
-    tracks: int
+    blank: bool
     in_repair: bool
     last_returned_at: dt.datetime | None
 
     def is_left(self, *, left_open: bool) -> bool:
         """Tell whether the sequence still waits for her answer.
 
-        A sequence that she has not answered waits until every field is Final, since other
+        A sequence that she has not answered waits until the sequence is complete, since other
         people's answers may complete it first (UC-02 main.1, V19). One that she answered waits
         only while she left work open on it: accepting one proposal saves an answer at once,
         before she has answered the rest, and a correction of a saved answer may stay unsaved too
@@ -230,7 +232,7 @@ def answer_counts(standings: Iterable[SequenceStanding]) -> AnswerCounts:
     The three counts add up to the sequences she answered, as the end question shows them
     (UC-02 V12.1): a flag wins over a blank, and a blank over a plain answer.
 
-    Example: 40 answered sequences, 2 with a flag and 1 without a track, give 37, 2 and 1.
+    Example: 40 answered sequences, 2 with a flag and 1 answered as a blank, give 37, 2 and 1.
 
     Args:
         standings: Every sequence that the batch holds now.
@@ -240,7 +242,7 @@ def answer_counts(standings: Iterable[SequenceStanding]) -> AnswerCounts:
     """
     answered = [s.own for s in standings if s.own.answered]
     flagged = sum(1 for s in answered if s.flagged)
-    blank = sum(1 for s in answered if not s.flagged and s.tracks == 0)
+    blank = sum(1 for s in answered if not s.flagged and s.blank)
     return AnswerCounts(answered=len(answered) - flagged - blank, flagged=flagged, blank=blank)
 
 
@@ -339,6 +341,29 @@ def raised_counts(
     )
 
 
+def keeps_raised_counts(answer: SequenceAnswer, columns: Mapping[ObservationFieldId, str]) -> bool:
+    """Tell whether the counts on the animals repeat every raised count of an answer.
+
+    Example: a raised count of 7 tapirs is kept where each animal answered as tapir holds the count
+    7. It is not kept where one of them holds the count 1, or where no animal is a tapir.
+
+    Args:
+        answer: Her answer, before she saves it.
+        columns: The Camtrap DP column of the field of the species and of the field of the count.
+
+    Returns:
+        True when each raised count stands on every animal of its species, which is where
+        ``raised_counts`` reads it back.
+    """
+    counts_of: defaultdict[str, set[float | None]] = defaultdict(set)
+    for given in answer.track_answers:
+        said = {columns.get(each.field): each.value for each in given.field_answers}
+        named = said.get(SPECIES_COLUMN)
+        if named is not None:
+            counts_of[named].add(_number_in(said.get(COUNT_COLUMN)))
+    return all(counts_of[raised.species] == {raised.count} for raised in answer.raised_counts)
+
+
 def _count_warning(track: TrackId | None, field: ObservationFieldId | None) -> RuleViolation:
     return RuleViolation(
         rule=COUNT_ABOVE_TRACKS, track=track, field=field, severity=ViolationSeverity.WARNING
@@ -346,12 +371,17 @@ def _count_warning(track: TrackId | None, field: ObservationFieldId | None) -> R
 
 
 def _above(value: str | None, tracks: int) -> bool:
+    number = _number_in(value)
+    return number is not None and number > tracks
+
+
+def _number_in(value: str | None) -> float | None:
     # A number field keeps its answer as text; a text that is no number breaks no count rule,
     # since the value check of the field refuses it on its own.
     try:
-        return value is not None and float(value) > tracks
+        return None if value is None else float(value)
     except ValueError:
-        return False
+        return None
 
 
 def comment_readers(readers: Iterable[FieldReaders], roles: frozenset[Role]) -> tuple[Role, ...]:

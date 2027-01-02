@@ -365,7 +365,7 @@ def open_the_uploaded_photos(
         ] == imported
 
 
-def observation_type(founder: Member) -> ObservationType:
+def observation_type(founder: Caller) -> ObservationType:
     """Read the default field «Tipo de observación» and its values, as the founder's screen does.
 
     Args:
@@ -385,7 +385,7 @@ def observation_type(founder: Member) -> ObservationType:
 
 
 def cut_one_batch(
-    founder: Member, survey: SurveyId, field: ObservationType, kind: enumerations.BatchKind
+    founder: Caller, survey: SurveyId, field: ObservationType, kind: enumerations.BatchKind
 ) -> None:
     """Cut the survey's sequences into one batch to annotate or to review (UC-06).
 
@@ -605,7 +605,7 @@ def track_of(annotator: Member, sequence: SequenceId, shown: dtos.SequenceToAnsw
     return track
 
 
-def assignment_of(member: Member, kind: enumerations.AssignmentKind) -> AssignmentId:
+def assignment_of(member: Caller, kind: enumerations.AssignmentKind) -> AssignmentId:
     """Give the assignment that the member holds open.
 
     Args:

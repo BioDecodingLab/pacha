@@ -467,7 +467,9 @@ class ArrivalsSince:
             every answer that arrived since but the experts' on those fields.
         """
         instant = ArrivalKey(first, LAST_RECORD)
-        confirmed = changed = named = 0
+        confirmed = changed = 0
+        # One answer may bear on several fields, as an animal reported against a blank does (D-978).
+        named: set[ObservationId] = set()
         for field in self._fields_answered_since(organisation, first):
             evidence = self._states.evidence(field)
             if evidence is None:
@@ -475,10 +477,11 @@ class ArrivalsSince:
             known = evidence.until(instant)
             now, before = evidence.judged(), known.judged()
             read_others = self._answers_after_reading(field)
-            by_experts = sum(
-                given.role in EXPERT_ROLES and given not in known.answers
+            by_experts = {
+                given.answer
                 for given in evidence.answers
-            )
+                if given.role in EXPERT_ROLES and given not in known.answers
+            }
             if by_experts and _is_final(before) and _outcome(before) != _outcome(now):
                 changed += 1
             elif expert_confirms(evidence, now, read_others) and not expert_confirms(
@@ -487,12 +490,12 @@ class ArrivalsSince:
                 confirmed += 1
             else:
                 continue
-            named += by_experts
+            named |= by_experts
         arrived = CalibrationReads(self._connection).answers_since(organisation, first)
         return ArrivalSummary(
             expert_confirmed_fields=confirmed,
             changed_fields=changed,
-            other_answers=arrived - named,
+            other_answers=arrived - len(named),
         )
 
     def _fields_answered_since(

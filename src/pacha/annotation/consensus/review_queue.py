@@ -12,8 +12,8 @@ A field enters the queue for one of the following reasons, each a case of the ru
 - «answers disagree»: the answers to a species field agree on a coarser rank than PACHA asks,
   such as the genus, and name several species of it, so the species goes to the experts (D-293,
   D-702);
-- «random check»: the draw takes the field's sequence once every field of it is Final, and an
-  expert answers every Final field of it blind (D-721, D-734);
+- «random check»: the draw takes the field's sequence once the sequence is Final, and an expert
+  answers every Final field of it blind (D-721, D-734);
 - «blank drawn for the audit»: the same draw takes a field Final as blank for the blank sweep
   (D-277).
 
@@ -39,8 +39,8 @@ Final or once they disagree no more (UC-06 V5). A field made Final under the wai
 exception: its entry waits, still Final, until an expert's or a specialist's answer arrives
 (D-251, D-273).
 
-The draw runs each time every field of a sequence is Final, at the record that made the last field
-Final (D-1085). The draw reads each field from its arrival on, since a field that waits is on its
+The draw runs each time a sequence is complete, at the record that made its last field Final
+(D-1085). The draw reads each field from its arrival on, since a field that waits is on its
 author's computer alone. A record of the field gives that arrival or, after a refusal, the first
 answer to the field that counts (D-370). A record that waits draws nothing, for the same reason.
 
@@ -49,10 +49,12 @@ The rows of a track that a counted removal ended stay out of the draw, since nob
 the queue at the removal's arrival, and the draw still hashes the stamp of the last Final arrival.
 
 A field that a batch asks of the sequence and that nobody answered yet has no row. It is work all
-the same, so the sequence stays out of the draw until the field has one (D-269). A sequence whose
-animals are all Final as blank is the one exception: a blank shows no animal to describe, so nobody
-answers its other fields, and the draw still takes it (D-277). When a version of a field takes the
-last unanswered one out of the batch, the sequence is drawn at that version's arrival (D-904).
+the same, so the sequence stays out of the draw until the field has one (D-269). A sequence that is
+Final as blank is the one exception, because a blank shows no animal to describe (D-277). Its other
+fields may have no row, and it may keep the rows of an animal that its author or a coordinator took
+back (UC-02 V10). Neither holds an answer, so neither keeps the sequence out of the draw. When a
+version of a field takes the last unanswered one out of the batch, the sequence is drawn at that
+version's arrival (D-904).
 
 A drawn field waits for its expert while it stays Final, even when another field of the
 sequence leaves Final, since the check asks the expert for each Final field (D-731, D-935). An
@@ -81,19 +83,22 @@ from pacha.shared_kernel.files import to_column
 from pacha.shared_kernel.identifiers import (
     BatchId,
     FieldOfASequenceId,
+    ObservationFieldId,
     ObservationId,
     OrganisationId,
     RecordId,
     SequenceId,
 )
 from pacha.shared_kernel.review_waits import STANDING_EXPERT_ANSWER
+from pacha.shared_kernel.sequence_states import RowState, is_complete, rows_by_field
 from pacha.shared_kernel.values import ArrivalKey
-from pacha.shared_kernel.views import FIELD_IN_FORCE, FIELDS_ASKED
+from pacha.shared_kernel.views import FIELDS_ASKED
 
 FIELD_REASONS: Final = (
     ReviewReason.FLAG,
     ReviewReason.SENSITIVE_SPECIES,
     ReviewReason.ANSWERS_DISAGREE,
+    ReviewReason.DISPUTED_BLANK,
 )
 """The reasons that a field's own answers give."""
 
@@ -184,7 +189,7 @@ class DrawShares:
 
 @dataclass(frozen=True)
 class SequenceDraw:
-    """The draw of a sequence whose fields are all Final (D-1085).
+    """The draw of a sequence that is Final (D-1085).
 
     Attributes:
         last_final: The arrival of the record that made the sequence's last field Final, whose
@@ -267,7 +272,7 @@ def field_entries(judgement: FieldJudgement) -> tuple[QueueEntry, ...]:
         spell; the judge decides when a Final field still waits (D-731, D-273).
     """
     history = judgement.history
-    spells = (history.flag, history.sensitive, history.disagreement)
+    spells = (history.flag, history.sensitive, history.disagreement, history.disputed)
     return tuple(
         QueueEntry(reason, spell.since.stamp, spell.since.record, waiting=spell.holds)
         for reason, spell in zip(FIELD_REASONS, spells, strict=True)
@@ -312,7 +317,9 @@ def drawn_entries(
 def _taken(
     drawn: DrawnField, now: SequenceDraw | None, value: float | None
 ) -> frozenset[ReviewReason]:
-    if now is None or value is None:
+    # A sequence that is Final as blank keeps the rows of a withdrawn animal, which hold no answer
+    # for an expert to check (UC-02 V10).
+    if now is None or value is None or drawn.final_since is None:
         return frozenset()
     reasons = (
         (ReviewReason.RANDOM_CHECK, value < now.shares.random_check),
@@ -359,22 +366,16 @@ _VERSION_AT: Final = (
 # A row names the track whose counted removal ended it, so the draw leaves the row out from that
 # removal's arrival on (UC-02 V7.4, D-1085). A row of a field answered once per sequence names no
 # track, and a waiting removal has no arrival yet, so neither one leaves the draw.
-# The observation type is the field whose list has a blank, as the places of a batch read it.
 _FIELDS_OF: Final = (
-    "SELECT f.id, f.state, f.final_stamp, f.final_record, f.final_blank, o.organisation,"
+    "SELECT f.id, f.field, f.state, f.final_stamp, f.final_record, f.final_blank, o.organisation,"
     " EXISTS (SELECT 1 FROM removal_record r WHERE r.removed = f.track"
-    "  AND r.arrived_at IS NOT NULL),"
-    " EXISTS (SELECT 1 FROM field_value v WHERE v.field = f.field AND v.camtrap_term = 'blank')"
+    "  AND r.arrived_at IS NOT NULL)"
     " FROM field_of_a_sequence f JOIN observation_field o ON o.id = f.field"
     " WHERE f.sequence = ? AND f.arrived_at IS NOT NULL ORDER BY f.id"
 )
-# A field with no row that the draw reads, because nobody answered it or because every animal that
-# had it was removed.
-_ASKED_WITHOUT_AN_ANSWER: Final = (
-    f"SELECT 1 FROM {FIELDS_ASKED}"  # noqa: S608  # nosec B608  # Joins constants only.
-    " WHERE m.sequence = ? AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence f"
-    f"  WHERE f.sequence = m.sequence AND f.field = q.observation_field AND {FIELD_IN_FORCE})"
-    " LIMIT 1"
+_ASKED_OF: Final = (
+    "SELECT q.observation_field"  # noqa: S608  # nosec B608  # Joins a constant only.
+    f" FROM {FIELDS_ASKED} WHERE m.sequence = ?"
 )
 _SEQUENCES_OF_BATCH: Final = (
     "SELECT DISTINCT sequence FROM batch_membership WHERE batch = ? ORDER BY sequence"
@@ -526,13 +527,13 @@ class ReviewQueue:
             DrawnField(
                 row.field,
                 row.final_since,
-                row.final_blank,
+                row.state.final_blank,
                 checked.get(row.field),
                 earlier=MappingProxyType(earlier.get(row.field, {})),
             )
             for row in kept
         ]
-        last = None if self._waits_for_an_answer(sequence, kept) else _last_final(fields)
+        last = _last_final(self._asked_of(sequence), kept)
         shares = None if last is None else self._shares_at(kept[0].organisation, last)
         now = (
             None
@@ -548,12 +549,9 @@ class ReviewQueue:
                 # there, and the rows leave the draw with their entries (UC-02 V7.4).
                 self._replace(row.field, DRAWN_REASONS, ())
 
-    def _waits_for_an_answer(self, sequence: SequenceId, kept: Sequence["_FieldRow"]) -> bool:
-        types = [row.final_blank for row in kept if row.is_type]
-        if types and all(types):
-            return False
-        asked = self._connection.execute(_ASKED_WITHOUT_AN_ANSWER, (str(sequence),)).fetchone()
-        return asked is not None
+    def _asked_of(self, sequence: SequenceId) -> frozenset[ObservationFieldId]:
+        rows = self._connection.execute(_ASKED_OF, (str(sequence),))
+        return frozenset(ObservationFieldId(uuid.UUID(str(field))) for (field,) in rows)
 
     def _last_ended(
         self, sequence: SequenceId, asks_changed: ArrivalKey | None
@@ -689,11 +687,15 @@ def entry_identifier(field: FieldOfASequenceId, reason: ReviewReason) -> uuid.UU
     return uuid.uuid5(field, f"annotation: review queue: {reason.value}")
 
 
-def _last_final(fields: Sequence[DrawnField]) -> ArrivalKey | None:
-    # A sequence is Final when every field of it is Final, and the record that made its last
-    # field Final is the latest of their arrivals (D-1085).
-    known = [final.final_since for final in fields if final.final_since is not None]
-    if not fields or len(known) < len(fields):
+def _last_final(
+    asked: frozenset[ObservationFieldId], rows: Sequence["_FieldRow"]
+) -> ArrivalKey | None:
+    # The draw reads each field that a batch asks, since one that nobody answered has no row and is
+    # work all the same (D-269), and each field that has a row, whichever batch asked it. The record
+    # that made the last of them Final has the latest of their arrivals (D-1085).
+    known = [row.final_since for row in rows if row.final_since is not None]
+    states = rows_by_field((row.observation_field, row.state) for row in rows)
+    if not known or not is_complete(asked | states.keys(), states):
         return None
     return max(known, key=arrival_order)
 
@@ -703,11 +705,11 @@ class _FieldRow:
     """One field of a sequence, as the draw reads it from Annotation's own file."""
 
     field: FieldOfASequenceId
+    observation_field: ObservationFieldId
+    state: RowState
     final_since: ArrivalKey | None
-    final_blank: bool
     organisation: OrganisationId
     ended: bool
-    is_type: bool
 
     @classmethod
     def read(cls, row: Sequence[object]) -> "_FieldRow":
@@ -719,15 +721,15 @@ class _FieldRow:
         Returns:
             The row with each column named; a field that is not Final has no arrival.
         """
-        field, state, stamp, record, blank, organisation, ended, is_type = row
+        field, observation_field, state, stamp, record, blank, organisation, ended = row
         final = state == FieldState.FINAL.value and stamp is not None and record is not None
         return cls(
             _field_of(field),
+            ObservationFieldId(uuid.UUID(str(observation_field))),
+            RowState(FieldState(str(state)), final_blank=bool(blank)),
             _key(stamp, record) if final else None,
-            bool(blank),
             OrganisationId(uuid.UUID(str(organisation))),
             bool(ended),
-            bool(is_type),
         )
 
 

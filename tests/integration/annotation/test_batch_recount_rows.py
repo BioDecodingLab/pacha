@@ -65,8 +65,8 @@ _COMPLETE: Final = MembershipEnd.COMPLETE.value
 _STATE: Final = (
     "INSERT INTO field_of_a_sequence (id, state, lead, answers_still_needed, needs_another_expert,"
     " final_under_waiver, names_sensitive_species, disputed_blank, refused, arrived_at,"
-    " sequence, shown_by, field, track)"
-    " VALUES (?, ?, 0.0, 0, 0, 0, 0, 0, 0, ?, ?, '[]', ?, ?)"
+    " sequence, shown_by, field, track, final_blank)"
+    " VALUES (?, ?, 0.0, 0, 0, 0, 0, 0, 0, ?, ?, '[]', ?, ?, ?)"
 )
 _LATER: Final = ArrivalKey(dt.datetime(2030, 1, 1, tzinfo=dt.UTC), RecordId(uuid.uuid4()))
 
@@ -153,12 +153,14 @@ def _delete(scene: FieldScene, field: ObservationFieldId) -> list[Record]:
     return scene.acts_from(before)
 
 
-def _state(
+def _state(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # A test names what it needs.
     scene: FieldScene,
     sequence: SequenceId,
     field: ObservationFieldId,
     state: str = "Final",
     track: uuid.UUID | None = None,
+    *,
+    blank: bool = False,
 ) -> None:
     with scene.world.own.transaction() as connection:
         connection.execute(
@@ -170,6 +172,7 @@ def _state(
                 str(sequence),
                 str(field),
                 None if track is None else str(track),
+                blank,
             ),
         )
 
@@ -236,6 +239,21 @@ def test_thirty_of_a_hundred_sequences_are_freed_when_the_batch_loses_a_field(
     assert scene.world.rows("SELECT state FROM batch WHERE id = ?", str(offer.batch)) == [
         (BatchState.OPEN.value,)
     ]
+
+
+def test_a_sequence_that_is_final_as_blank_is_freed_without_a_row_of_its_species(
+    scene: FieldScene,
+) -> None:
+    # A blank has no animal, so nobody answers the species that the batch asks.
+    fields = _fields(scene)
+    kind = scene.field_named("Tipo de observación")
+    offer, _cut_records = _cut(scene, (fields.tail, fields.species, kind), sequences=2)
+    for sequence, blank in zip(offer.sequences, (True, False), strict=True):
+        _state(scene, sequence, kind, blank=blank)
+
+    scene.world.arrive(*_save(scene, fields.tail, change(retired=True)))
+
+    assert _free(scene, offer.batch) == {str(offer.sequences[0])}
 
 
 def test_a_deleted_field_frees_the_complete_sequences_as_a_retired_one_does(

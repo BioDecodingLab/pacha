@@ -38,8 +38,7 @@ from functools import partial
 from typing import Final
 
 from pacha.annotation.arrival_roles import RolesHeld
-from pacha.annotation.batch_records import ASKED_FIELDS, answered_by
-from pacha.annotation.batch_recount import STATES_OF_SEQUENCE
+from pacha.annotation.batch_records import STATES_OF_SEQUENCE, answered_by, asked_by
 from pacha.annotation.consensus.calibrated import LAST_RECORD, Weights
 from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import AnswerRoles, FieldStates
@@ -93,7 +92,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     SpeciesId,
 )
-from pacha.shared_kernel.sequence_states import field_state, is_complete
+from pacha.shared_kernel.sequence_states import RowState, is_complete, rows_by_field
 from pacha.shared_kernel.values import ActivePerson, ArrivalKey
 
 # A field of a track that joined another holds no answer, and the vote reads the animal's field.
@@ -184,15 +183,11 @@ _BATCHES_OF_SEQUENCE: Final = (
     " AND (m.held = 1 OR m.freed_because = ?) ORDER BY b.code"
 )
 
-_ASKED_BY: Final = (
-    "SELECT observation_field FROM annotation_batch_asked_fields WHERE annotation_batch = ?"
-)
-
 # The fields that a batch asks of a sequence and that have no arrived row there yet: a sequence
-# gets a field's row only once an answer or a track gives it one (D-235), and ASKED_FIELDS reads
-# that row from its arrival on. Such a field takes what an unanswered field takes (UC-07 step 2).
-# The batch's limit differs in two cases: it also counts a field so once the animal of its one row
-# was removed, and it spares the fields with no row of a sequence that the vote calls blank.
+# gets a field's row only once an answer or a track gives it one (D-235), and STATES_OF_SEQUENCE
+# reads that row from its arrival on. Such a field takes what an unanswered field takes (UC-07
+# step 2). The batch's limit differs in two cases: it also counts a field so once the animal of its
+# one row was removed, and it spares the fields with no row of a sequence that the vote calls blank.
 _UNANSWERED: Final = (
     "SELECT f.observation_field FROM annotation_batch_asked_fields f WHERE f.annotation_batch = ?"
     " AND NOT EXISTS (SELECT 1 FROM field_of_a_sequence s"
@@ -361,17 +356,41 @@ class _AskedSequence:
         sequence: The sequence.
         batch: The batch's code.
         asked: The fields that the batch asks.
-        rows: Each field of the sequence, with its observation field and its stored state.
+        rows: Each field of the sequence, with its observation field and what the file holds of it.
     """
 
     sequence: SequenceId
     batch: BatchCode
-    asked: tuple[ObservationFieldId, ...]
-    rows: tuple[tuple[FieldOfASequenceId, ObservationFieldId, FieldState], ...]
+    asked: frozenset[ObservationFieldId]
+    rows: tuple[tuple[FieldOfASequenceId, ObservationFieldId, RowState], ...]
 
-    def is_done(self, state_of: Callable[[FieldOfASequenceId, FieldState], FieldState]) -> bool:
-        """Tell whether the batch finds the sequence complete under the states given (D-904)."""
-        return is_complete(self.asked, _states_by_field(self.rows, state_of))
+    def is_done(
+        self, judgement: Callable[[FieldOfASequenceId], FieldJudgement | None] | None = None
+    ) -> bool:
+        """Tell whether the batch finds the sequence complete (D-904).
+
+        Args:
+            judgement: Judges a row of the sequence under a version; None reads what the file holds.
+
+        Returns:
+            Whether the batch asks nothing more of the sequence.
+        """
+
+        def state_of(row: FieldOfASequenceId, stored: RowState) -> RowState:
+            # No rule judges a row whose observation field this file lacks, so the row keeps what
+            # the file holds. It counts when a batch asks a field whose creation has not arrived
+            # here yet: the row stays Unannotated, so the sequence is not done. The row of a
+            # deleted field decides nothing, since no open batch asks a field once its deletion
+            # arrived (D-370, D-904).
+            judged = None if judgement is None else judgement(row)
+            return (
+                stored if judged is None else RowState(judged.state, final_blank=judged.final_blank)
+            )
+
+        return is_complete(
+            self.asked,
+            rows_by_field((field, state_of(row, stored)) for row, field, stored in self.rows),
+        )
 
 
 @dataclass(frozen=True)
@@ -575,7 +594,7 @@ class RuleEffects:
             done = {
                 (each.sequence, each.batch)
                 for each in self._sequences_moving(judged)
-                if each.is_done(_as_stored)
+                if each.is_done()
             }
         changes = [
             BatchEffect(batch=batch.code, people_difference=after)
@@ -599,8 +618,7 @@ class RuleEffects:
                         sequence=each.sequence, becomes_done=becomes_done, batch=each.batch
                     )
                     for each in self._sequences_moving(judged)
-                    if (becomes_done := (each.sequence, each.batch) in done)
-                    is not each.is_done(_as_stored)
+                    if (becomes_done := (each.sequence, each.batch) in done) is not each.is_done()
                 ),
                 "boxes_changing": boxes_changing,
                 "stations_changing": self._newly_protected(named, positions_if_named),
@@ -836,9 +854,9 @@ class RuleEffects:
         # force. A sequence that a raised target alone reopens stays with the fields that leave
         # Final (D-702).
         for held in self._sequences_moving(judged):
-            done_as_proposed = held.is_done(partial(_state_under, judged))
-            done_with_groups_in_force = held.is_done(partial(_state_judged, with_groups_in_force))
-            if done_as_proposed not in (held.is_done(_as_stored), done_with_groups_in_force):
+            done_as_proposed = held.is_done(partial(_judged_after, judged))
+            done_with_groups_in_force = held.is_done(with_groups_in_force.judgement)
+            if done_as_proposed not in (held.is_done(), done_with_groups_in_force):
                 yield SequenceDoneChange(
                     sequence=held.sequence, becomes_done=done_as_proposed, batch=held.batch
                 )
@@ -851,25 +869,27 @@ class RuleEffects:
             each.sequence for each in judged.values() if each.becomes_final or each.leaves_final
         }
         for sequence in sorted(moving, key=str):
-            rows = tuple(
-                (
-                    FieldOfASequenceId(uuid.UUID(str(row))),
-                    ObservationFieldId(uuid.UUID(str(field))),
-                    FieldState(str(stored)),
-                )
-                for row, field, stored in self._connection.execute(
-                    STATES_OF_SEQUENCE, (str(sequence),)
-                )
-            )
+            rows = self._rows_of(sequence)
             for batch, code in self._connection.execute(
                 _BATCHES_OF_SEQUENCE,
                 (str(sequence), BatchState.OPEN.value, MembershipEnd.COMPLETE.value),
             ).fetchall():
-                asked = tuple(
-                    ObservationFieldId(uuid.UUID(str(field)))
-                    for (field,) in self._connection.execute(_ASKED_BY, (str(batch),))
-                )
+                asked = asked_by(self._connection, BatchId(uuid.UUID(str(batch))))
                 yield _AskedSequence(sequence, BatchCode(str(code)), asked, rows)
+
+    def _rows_of(
+        self, sequence: SequenceId
+    ) -> tuple[tuple[FieldOfASequenceId, ObservationFieldId, RowState], ...]:
+        return tuple(
+            (
+                FieldOfASequenceId(uuid.UUID(str(row))),
+                ObservationFieldId(uuid.UUID(str(field))),
+                RowState(FieldState(str(stored)), final_blank=bool(blank)),
+            )
+            for row, field, stored, blank in self._connection.execute(
+                STATES_OF_SEQUENCE, (str(sequence),)
+            )
+        )
 
     def _held_batches(self, organisation: OrganisationId) -> Iterator[_HeldBatch]:
         rows = self._connection.execute(
@@ -905,11 +925,13 @@ class RuleEffects:
             )
         }
         still_held = [sequence for sequence, is_held in stays.items() if is_held]
+        fields = asked_by(self._connection, BatchId(uuid.UUID(batch)))
         # The rows are those of the batch's own rule, which leaves out a removed animal.
         asked = tuple(
             self._asked(str(row), review=False)
             for sequence in still_held
-            for row, _ in self._connection.execute(ASKED_FIELDS, (str(sequence), batch))
+            for row, field, _ in self._rows_of(sequence)
+            if field in fields
         )
         unanswered = frozenset(
             ObservationFieldId(uuid.UUID(str(field)))
@@ -984,17 +1006,13 @@ class RuleEffects:
         judged: Mapping[FieldOfASequenceId, _Judged] | None,
     ) -> bool:
         # Without a judgement the file's states decide, as they decide now.
+        judgement = None if judged is None else partial(_judged_after, judged)
+        asked = asked_by(self._connection, BatchId(uuid.UUID(batch.batch)))
         for sequence in batch.sequences:
             if sequence not in take.covered:
                 continue
-            rows = self._connection.execute(ASKED_FIELDS, (str(sequence), batch.batch)).fetchall()
-            states = [
-                _state_under(
-                    judged, FieldOfASequenceId(uuid.UUID(str(row))), FieldState(str(stored))
-                )
-                for row, stored in rows
-            ]
-            if field_state(states) is not FieldState.FINAL and not answered_by(
+            held = _AskedSequence(sequence, batch.code, asked, self._rows_of(sequence))
+            if not held.is_done(judgement) and not answered_by(
                 self._connection, str(take.holder), sequence
             ):
                 return True
@@ -1013,39 +1031,6 @@ def _batch_change(batch: _HeldBatch, *, before: int, after: int) -> BatchEffect 
 
 def _group_alike(one: SpeciesGroups, other: SpeciesGroups) -> bool:
     return (one.accepted_ranks, one.group_of) == (other.accepted_ranks, other.group_of)
-
-
-def _states_by_field(
-    rows: Iterable[tuple[FieldOfASequenceId, ObservationFieldId, FieldState]],
-    state_of: Callable[[FieldOfASequenceId, FieldState], FieldState],
-) -> dict[ObservationFieldId, list[FieldState]]:
-    states: dict[ObservationFieldId, list[FieldState]] = {}
-    for row, field, stored in rows:
-        states.setdefault(field, []).append(state_of(row, stored))
-    return states
-
-
-# No rule judges a row whose observation field this file lacks, so _state_judged and _state_under
-# both keep the state that the file holds. That state decides when a batch asks a field whose
-# creation has not arrived here yet: the row stays Unannotated, so the sequence is not done. The
-# row of a deleted field decides nothing, since no open batch asks a field once its deletion
-# arrived (D-370, D-904).
-def _state_judged(states: FieldStates, row: FieldOfASequenceId, stored: FieldState) -> FieldState:
-    judgement = states.judgement(row)
-    return stored if judgement is None else judgement.state
-
-
-def _as_stored(_row: FieldOfASequenceId, stored: FieldState) -> FieldState:
-    return stored
-
-
-def _state_under(
-    judged: Mapping[FieldOfASequenceId, _Judged] | None,
-    row: FieldOfASequenceId,
-    stored: FieldState,
-) -> FieldState:
-    field = None if judged is None else judged.get(row)
-    return stored if field is None else field.after.state
 
 
 def _judged_after(

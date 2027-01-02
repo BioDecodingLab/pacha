@@ -150,6 +150,22 @@ def test_a_sequence_stays_out_of_the_draw_only_while_a_batch_asks_a_field_withou
     assert _fields_drawn(scene, ReviewReason.RANDOM_CHECK) == (answered if drawn else set())
 
 
+def test_an_open_row_keeps_its_sequence_out_of_the_draw_once_no_batch_asks_its_field(
+    scene: VoteScene,
+) -> None:
+    _draw_every_sequence(scene)
+    _all_answer(scene, people=3)
+    asked = _ask_another_field(scene)
+    scene.arrive_written()
+    still_open = FieldState.OPEN.value
+    scene.answers.give_row(asked, scene.answers.track, scene.answers.sequence, state=still_open)
+    _the_batch_was_cancelled(scene, asked)
+
+    draw_again(scene)
+
+    assert _fields_drawn(scene, ReviewReason.RANDOM_CHECK) == set()
+
+
 @pytest.mark.parametrize(
     ("another", "drawn"), [(None, True), ("blank", True), ("animal", False)], ids=str
 )

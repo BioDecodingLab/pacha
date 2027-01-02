@@ -24,10 +24,12 @@ import sqlite3
 import uuid
 from collections import defaultdict
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final
 
+from pacha.annotation.answering import COUNT_COLUMN
 from pacha.annotation.consensus.audit_models import PeerGroup
+from pacha.annotation.consensus.counts import count_reach, is_raised
 from pacha.annotation.consensus.evidence import FieldEvidence
 from pacha.annotation.consensus.judgement import FieldJudgement
 from pacha.annotation.consensus.learning import (
@@ -50,6 +52,7 @@ from pacha.annotation.consensus.rule import (
 )
 from pacha.annotation.consensus.species_list import read_species_list
 from pacha.annotation.consensus.taxa import RANKS, SpeciesList, Taxon, reaches
+from pacha.annotation.consensus.whole_answers import animals_of_species
 from pacha.annotation.defaults import RuleValues
 from pacha.annotation.domain import (
     CalibrationValues,
@@ -60,6 +63,7 @@ from pacha.annotation.domain import (
 )
 from pacha.shared_kernel.enumerations import (
     AnswerKind,
+    AnswerState,
     FieldKind,
     FieldState,
     FinalKind,
@@ -74,16 +78,22 @@ from pacha.shared_kernel.identifiers import (
     OrganisationId,
     PersonId,
     SpeciesGroupId,
+    TrackId,
 )
 
-# Every counted answer that arrived, on every field of the organisation but the individual ones.
+# Every counted answer in force that arrived, on every field of the organisation but the individual
+# ones. The judge of the fields ended the answers that a newer one of their author replaced, a blank
+# and the answers on the animals of its sequence included, so each field holds one answer of each
+# person (D-241, D-744).
 _ANSWERS: Final = (
     "SELECT o.id, o.field_of_a_sequence, a.classified_by, a.author_role, a.answer_kind,"
-    " o.number_value, a.not_blind, o.classification_timestamp, o.arrived_at"
+    " o.number_value, a.not_blind, o.classification_timestamp,"
+    " CASE of.camtrap_column WHEN ? THEN f.track END"
     " FROM observation o JOIN answer a ON a.id = o.id"
     " JOIN field_of_a_sequence f ON f.id = o.field_of_a_sequence"
     " JOIN observation_field of ON of.id = f.field"
     " WHERE of.organisation = ? AND of.kind <> ? AND a.counted = 1 AND o.arrived_at IS NOT NULL"
+    " AND a.state = ?"
 )
 _FIELDS: Final = (
     "SELECT f.id, f.field, of.kind, of.several_values, f.state, f.final_kind, f.final_number,"
@@ -125,9 +135,6 @@ _PEERS_OF_ROLE: Final = {
 type Cell = SpeciesGroupId | ObservationFieldId
 """A species group, for species answers, or a field, for every other answer (D-723)."""
 
-type _Order = tuple[str, str, str]
-"""When she wrote an answer, when it arrived and its identifier, which order her answers."""
-
 
 @dataclass(frozen=True)
 class _Verdict:
@@ -137,11 +144,31 @@ class _Verdict:
         kind: The kind of answer; a Final field's kind takes the same three texts.
         values: The values of the list that it names.
         number: The count that it gives, on a number field.
+        raised_by_hand: Whether its author raised that count above the animals she answered,
+            which lets it lie within the rule's tolerance (D-693, UC-02 E5).
     """
 
     kind: AnswerKind
     values: frozenset[FieldValueId]
     number: float | None
+    raised_by_hand: bool = False
+
+    def says(self, final: "_Verdict | None", tolerance_share: float) -> bool:
+        """Tell whether it says what a Final field holds.
+
+        Args:
+            final: What the Final field holds, or None.
+            tolerance_share: The share of the count by which a raised count may miss it.
+
+        Returns:
+            True when both give the same kind and values, and either the same count or, for a
+            raised count, one within the tolerance.
+        """
+        if final is None or (self.kind, self.values) != (final.kind, final.values):
+            return False
+        if self.raised_by_hand and self.number is not None and final.number is not None:
+            return abs(self.number - final.number) <= count_reach(tolerance_share, final.number)
+        return self.number == final.number
 
 
 @dataclass(frozen=True)
@@ -303,12 +330,16 @@ def expert_confirms(
     return any(
         given.role in EXPERT_ROLES
         and given.answer not in read_others
-        and confirms(given, evidence.shape, judgement)
+        and confirms(
+            given, evidence.shape, judgement, evidence.versions.newest().rule.count_tolerance_share
+        )
         for given in evidence.current_answers()
     )
 
 
-def confirms(given: CountedAnswer, shape: FieldShape, judgement: FieldJudgement) -> bool:
+def confirms(
+    given: CountedAnswer, shape: FieldShape, judgement: FieldJudgement, tolerance_share: float
+) -> bool:
     """Tell whether an expert's answer confirms what a Final field holds.
 
     An expert who named only the genus confirms no species (UC-47 pre, D-293, D-744).
@@ -317,15 +348,17 @@ def confirms(given: CountedAnswer, shape: FieldShape, judgement: FieldJudgement)
         given: The expert's answer.
         shape: The observation field behind the field of the sequence.
         judgement: The judgement of the Final field.
+        tolerance_share: The share of a count by which one raised by hand may miss it (D-693).
 
     Returns:
         True when both say the same and, on a species field, her answer reaches the settled rank.
     """
     return _confirms(
-        _Verdict(given.kind, given.values, given.number),
+        _Verdict(given.kind, given.values, given.number, given.raised_by_hand),
         _verdict(judgement.final_kind, judgement.final_values, judgement.final_number),
         shape.species,
         judgement.final_ranks,
+        tolerance_share,
     )
 
 
@@ -357,7 +390,7 @@ class CheckedAnswers:
         fields = self._fields(organisation, group_of)
         people: dict[PersonId, _Person] = defaultdict(_Person)
         for field_id, answers in self._answers(organisation, group_of).items():
-            _check(fields[field_id], answers, people)
+            _check(fields[field_id], answers, people, rule.count_tolerance_share)
         return self._learned(people, rule, frozenset(group_of.values()))
 
     @staticmethod
@@ -466,48 +499,59 @@ class CheckedAnswers:
         values: dict[str, set[FieldValueId]] = defaultdict(set)
         for answer, value in self._rows(_VALUES, str(organisation)):
             values[str(answer)].add(FieldValueId(uuid.UUID(str(value))))
-        newest: dict[tuple[FieldOfASequenceId, PersonId], tuple[_Order, _Answer | None]] = {}
-        rows = self._rows(_ANSWERS, str(organisation), FieldKind.INDIVIDUAL.value)
-        for answer, field_id, author, role, kind, number, not_blind, made_at, arrived in rows:
+        found: dict[tuple[FieldOfASequenceId, PersonId], _Answer] = {}
+        rows = self._rows(
+            _ANSWERS,
+            COUNT_COLUMN,
+            str(organisation),
+            FieldKind.INDIVIDUAL.value,
+            AnswerState.CURRENT.value,
+        )
+        # A count of one animal is never raised, so most organisations' answers need no second
+        # read of the species.
+        several = any(row[8] is not None and float(str(row[5] or 0)) > 1 for row in rows)
+        animals = animals_of_species(self._connection, organisation) if several else {}
+        for answer, field_id, author, role, kind, number, not_blind, made_at, on in rows:
             peers = _PEERS_OF_ROLE.get(str(role))
+            # An answer keeps no role when its assignment was unknown at its arrival (D-914). Such
+            # an answer names no role group to learn her among, so it teaches nothing.
+            if peers is None:
+                continue
             named = frozenset(values[str(answer)])
             person = PersonId(uuid.UUID(str(author)))
-            # An answer keeps no role when its assignment was unknown at its arrival (D-914). Such
-            # an answer still supersedes her earlier answers, as in the vote, yet names no role
-            # group to learn her among, so it teaches nothing.
-            given = (
-                None
-                if peers is None
-                else _Answer(
-                    person,
-                    peers,
+            found[_field_of(field_id), person] = _Answer(
+                person,
+                peers,
+                replace(
                     _verdict(kind, named, number),
-                    blind=not bool(not_blind),
-                    group=_group(named, group_of),
-                    made_at=_instant(made_at),
-                )
+                    raised_by_hand=on is not None
+                    and number is not None
+                    and is_raised(
+                        float(str(number)), animals.get((person, TrackId(uuid.UUID(str(on)))))
+                    ),
+                ),
+                blind=not bool(not_blind),
+                group=_group(named, group_of),
+                made_at=_instant(made_at),
             )
-            # Her newest answer supersedes her earlier ones, as the rule reads them: newer by the
-            # time she wrote it (D-371), then by the arrival order that every computer shares
-            # (D-1091).
-            order = (str(made_at), str(arrived), str(answer))
-            key = (_field_of(field_id), person)
-            if key not in newest or newest[key][0] < order:
-                newest[key] = (order, given)
         # The answers go in the order of their fields and authors, so the pull's sums add in one
         # order whatever order a computer's file returns its rows in, and a coordinator who
         # computes the calibration again on another computer sees the same figures (D-712).
         by_field: dict[FieldOfASequenceId, list[_Answer]] = defaultdict(list)
-        for (field_id, _), (_, current) in sorted(newest.items(), key=lambda item: str(item[0])):
-            if current is not None:
-                by_field[field_id].append(current)
+        for (field_id, _), given in sorted(found.items(), key=lambda item: str(item[0])):
+            by_field[field_id].append(given)
         return by_field
 
     def _rows(self, statement: str, *parameters: str) -> list[tuple[object, ...]]:
         return self._connection.execute(statement, parameters).fetchall()
 
 
-def _check(the_field: _Field, answers: list[_Answer], people: dict[PersonId, _Person]) -> None:
+def _check(
+    the_field: _Field,
+    answers: list[_Answer],
+    people: dict[PersonId, _Person],
+    tolerance_share: float,
+) -> None:
     # Count every current answer on one field into its author's record, with its checks when an
     # expert confirmed the field.
     final = the_field.final
@@ -516,7 +560,9 @@ def _check(the_field: _Field, answers: list[_Answer], people: dict[PersonId, _Pe
         for answer in answers
         if answer.peers is PeerGroup.EXPERTS
         and answer.blind
-        and _confirms(answer.verdict, final, the_field.species, the_field.final_ranks)
+        and _confirms(
+            answer.verdict, final, the_field.species, the_field.final_ranks, tolerance_share
+        )
     }
     # A value takes part once a current answer names it, a not-blind answer's included, since
     # every counted answer votes; an answer names only values that its list already held (D-886).
@@ -530,7 +576,7 @@ def _check(the_field: _Field, answers: list[_Answer], people: dict[PersonId, _Pe
         # where another expert confirms the field, so no expert checks herself (D-744).
         checks = NO_CHECKS
         if answer.blind and confirming - {answer.author} and final is not None:
-            checks = _judged(answer, final, the_field, taking_part)
+            checks = _judged(answer, final, the_field, taking_part, tolerance_share)
             people[answer.author].roles.append(answer.peers)
         people[answer.author].add(cell, _worked(checks, hard=the_field.hard))
 
@@ -568,12 +614,13 @@ def _agrees(
     final: _Verdict | None,
     species: SpeciesList | None,
     final_ranks: tuple[FinalRank, ...],
+    tolerance_share: float,
 ) -> bool:
     # A species answer agrees when it names the taxon of the Final field at the coarser of their
     # ranks: she who answered Leopardus was right about a Leopardus tigrinus (D-293). An answer
     # of not visible names no value, so it agrees with no taxon.
     if species is None or not final_ranks:
-        return said == final
+        return said.says(final, tolerance_share)
     return agrees_with(species.lineage_of(said.values), final_ranks)
 
 
@@ -582,10 +629,11 @@ def _confirms(
     final: _Verdict | None,
     species: SpeciesList | None,
     final_ranks: tuple[FinalRank, ...],
+    tolerance_share: float,
 ) -> bool:
     # An expert who named only the genus confirms no species, so the annotators' species answers
     # stay unchecked until an expert answers at the settled rank or finer (UC-47 pre, D-744).
-    if not _agrees(said, final, species, final_ranks):
+    if not _agrees(said, final, species, final_ranks, tolerance_share):
         return False
     if species is None or not final_ranks:
         return True
@@ -593,7 +641,11 @@ def _confirms(
 
 
 def _judged(
-    answer: _Answer, final: _Verdict, the_field: _Field, taking_part: frozenset[FieldValueId]
+    answer: _Answer,
+    final: _Verdict,
+    the_field: _Field,
+    taking_part: frozenset[FieldValueId],
+    tolerance_share: float,
 ) -> Tally:
     # A field that takes several values, such as the behaviour, is judged value by value when
     # both the answer and the Final field name values: each value that takes part is one check,
@@ -605,7 +657,7 @@ def _judged(
     given = answer.verdict
     by_value = the_field.several_values and AnswerKind.VALUE == given.kind == final.kind
     if not by_value:
-        agrees = _agrees(given, final, the_field.species, the_field.final_ranks)
+        agrees = _agrees(given, final, the_field.species, the_field.final_ranks, tolerance_share)
         return Tally(int(agrees), 1)
     judged = [
         listed.value

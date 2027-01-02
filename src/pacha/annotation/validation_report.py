@@ -313,8 +313,10 @@ class ValidationReports:
         if reference is None or reference is AnswerKind.UNKNOWN:
             return None
         marks = self._marks(field)
+        tolerance_share = evidence.versions.newest().rule.count_tolerance_share
         if not any(
-            confirms(given, evidence.shape, now) for given in _blind_checks(evidence, marks, draw)
+            confirms(given, evidence.shape, now, tolerance_share)
+            for given in _blind_checks(evidence, marks, draw)
         ):
             return None
         # Every drawn field was Final at its draw, and one that had left Final before then counts

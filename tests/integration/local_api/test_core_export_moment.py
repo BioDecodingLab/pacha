@@ -34,7 +34,12 @@ from pacha.shared_kernel.values import ArrivalKey
 from tests.support.exchange_world import Computer
 from tests.support.export_fakes import plain_request
 from tests.support.field_register import camera_details
-from tests.support.founded_core import FoundedCore, FounderInProcess, founded_core
+from tests.support.founded_core import (
+    TO_THE_NEXT_SEND,
+    FoundedCore,
+    FounderInProcess,
+    founded_core,
+)
 from tests.support.main_journey import CARD, import_the_card, register_a_visit
 from tests.support.running_cores import ended_tasks
 
@@ -43,10 +48,6 @@ _OLD_NAME: Final = "CAM 207"
 _NEW_NAME: Final = "CAM 300"
 _PHOTOS: Final = 6
 """The photos of the card of ``import_the_card``, in three sequences of two."""
-_TO_THE_NEXT_SEND: Final = 15
-"""The minutes after which a tick of the clock sends what waits (D-583)."""
-_EXCHANGES: Final = 20
-"""More exchanges than the stamps of the scene's record files take, two for each file."""
 # Only a fault of the test takes this long, since each wait ends at an event of another thread.
 _PATIENCE_S: Final = 60
 
@@ -206,7 +207,7 @@ class _Scene:
         """Let an exchange bring a record file from the founder's second computer."""
         before = self.files_that_count()
         _sent_by(laptop, self.founded, record)
-        self.founded.world.advance(_TO_THE_NEXT_SEND)
+        self.founded.world.advance(TO_THE_NEXT_SEND)
         self.founded.core.tick()
         assert self.files_that_count() > before, "the exchange brought no record file"
 
@@ -223,17 +224,6 @@ class _Scene:
             camera=listed[0].camera,
             details=camera_details(_NEW_NAME),
         )
-
-    def let_every_record_arrive(self) -> None:
-        """Run exchanges until no record file waits for its stamps, which a later file carries."""
-        waiting = "SELECT path FROM received_file WHERE state = 'waiting for stamps'"
-        for _ in range(_EXCHANGES):
-            self.founded.world.advance(_TO_THE_NEXT_SEND)
-            self.founded.core.tick()
-            if not self.shown_now(Module.SYNCHRONISATION, waiting):
-                return
-        message = f"a record file still waits for its stamps after {_EXCHANGES} exchanges"
-        raise AssertionError(message)
 
     def shown_now(self, module: Module, query: str) -> list[tuple[object, ...]]:
         """Read a module's file at once, also in the middle of an exchange."""
@@ -349,11 +339,11 @@ def test_an_export_beside_a_module_that_starts_over_holds_every_row(
         content = founded.store.files.pop(late)
         founded.world.advance(1)
         scene = _Scene.arrange(founded, rows, tmp_path)
-        scene.let_every_record_arrive()
+        founded.let_every_record_arrive()
 
         scene.export()
         founded.store.files[late] = content
-        founded.world.advance(_TO_THE_NEXT_SEND)
+        founded.world.advance(TO_THE_NEXT_SEND)
         with _stopped_midway(founded.core.tick, midway):
             shown = scene.shown_now(Module.MEDIA, "SELECT count(*) FROM card_medium")
             rows.let_it_read()
@@ -393,7 +383,7 @@ def test_an_export_beside_an_exchange_that_brings_a_file_holds_nothing_of_it(
     with founded_core(tmp_path, monkeypatch) as founded, rows.let_go_at_the_end():
         laptop = founded.second_computer()
         scene = _Scene.arrange(founded, rows, tmp_path)
-        scene.let_every_record_arrive()
+        founded.let_every_record_arrive()
 
         start(scene, laptop)
         at_the_start = scene.files_that_count()

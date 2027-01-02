@@ -17,6 +17,7 @@ from pacha.annotation.consensus.draw import DRAW_SCALE, draw, draw_text, notary_
 from pacha.annotation.consensus.experts import ExpertsOnHand
 from pacha.annotation.consensus.history import FieldHistory, Spell
 from pacha.annotation.consensus.judgement import FieldJudgement, judge
+from pacha.annotation.consensus.restricted import by_agreement
 from pacha.annotation.consensus.review_queue import (
     DrawnField,
     Draws,
@@ -637,3 +638,25 @@ def test_the_field_is_final_since_the_answer_that_last_made_it_final() -> None:
     assert last.state is FieldState.FINAL
     assert last.history.final_since is not None
     assert last.history.final_since in {answer.arrival for answer in again}
+
+
+def test_people_who_agree_on_a_restricted_blank_end_the_wait_of_its_dispute() -> None:
+    answers = [vote(value) for value in (BLANK, ANIMAL, BLANK)]
+    by_points = judge(answers, OBSERVATION_TYPE, RULE)
+
+    by_people = by_agreement(by_points, answers, asked=2)
+
+    spells = (by_points.history.disputed, by_people.history.disputed)
+    assert [spell is not None and spell.holds for spell in spells] == [True, False]
+
+
+def test_a_specialist_ends_the_wait_of_a_disputed_blank_as_an_expert_does() -> None:
+    disputed = [vote(BLANK), vote(ANIMAL)]
+    answered = [*disputed, vote(BLANK, role=Role.SPECIALIST)]
+
+    spells = [
+        judge(answers, OBSERVATION_TYPE, RULE).history.disputed for answers in (disputed, answered)
+    ]
+
+    # The blank sweep asks for one answer of an expert or a specialist (D-277, UC-16 V7).
+    assert [spell is not None and spell.holds for spell in spells] == [True, False]

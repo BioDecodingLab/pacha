@@ -61,6 +61,10 @@ _SHARED: Final = SharedFolder(
 )
 MINUTE: Final = dt.timedelta(minutes=1)
 """The step of a test's clock, as the core's own clock ticks (D-583)."""
+TO_THE_NEXT_SEND: Final = 15
+"""The minutes after which a tick of the clock sends what waits (D-583)."""
+_EXCHANGES: Final = 20
+"""More exchanges than the stamps of a scene's record files take, two for each file."""
 
 
 class ThreadNotingStore(HalfWritingStore):
@@ -300,6 +304,18 @@ class FoundedCore:
         """Move the clock to so many minutes after the founding's exchange, and tick there."""
         self.world.clock.advance(self.start + minutes * MINUTE - self.world.clock.current)
         return self.core.tick()
+
+    def let_every_record_arrive(self) -> None:
+        """Run exchanges until no record file waits for its stamps, which a later file carries."""
+        waiting = "SELECT path FROM received_file WHERE state = 'waiting for stamps'"
+        for _ in range(_EXCHANGES):
+            # The world moves the notaries with the clock. The clock alone would stamp no file.
+            self.world.advance(TO_THE_NEXT_SEND)
+            self.core.tick()
+            if not _rows(own_file_path(self.data, Module.SYNCHRONISATION), waiting):
+                return
+        message = f"a record file still waits for its stamps after {_EXCHANGES} exchanges"
+        raise AssertionError(message)
 
     @property
     def start(self) -> dt.datetime:

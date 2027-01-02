@@ -2649,6 +2649,9 @@ class Answer(Observation):
             for the answer «not identifiable».
         picked_views: The views of the animal that she picked as showing its marks best (A230).
         view_flanks: The flank that she marked on views of the animal, one for each medium (D-1114).
+        marked_camera_setup: Whether she marked the sequence as the setup of its camera when she
+            saved this answer (UC-02 V8.2, D-421), or None for an answer that says nothing of it,
+            such as an accepted proposal. Her newest answer that says it holds.
     """
 
     record_type: ClassVar[str] = "Answer"
@@ -2677,6 +2680,7 @@ class Answer(Observation):
     named_individual: IndividualId | None = None
     picked_views: frozenset[MediaId] = frozenset()
     view_flanks: frozenset[ViewFlank] = frozenset()
+    marked_camera_setup: bool | None = None
 
     @classmethod
     def create(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # An answer to one field keeps each of these parts.
@@ -2870,6 +2874,10 @@ class Answer(Observation):
                     (str(mark.medium), mark.flank.value) for mark in self.view_flanks
                 )
             ]
+        # Only an answer that she saved for a sequence says whether the camera was being set up, so
+        # the other records, such as an accepted proposal, keep the body they had (D-421, D-1093).
+        if self.marked_camera_setup is not None:
+            body["marked_camera_setup"] = self.marked_camera_setup
         return body
 
     def version_body(self) -> dict[str, JsonValue]:
@@ -2892,6 +2900,17 @@ class Answer(Observation):
             # keeps the body it had (D-265).
             body["reply_opened_at"] = _instant(self.reply_opened_at)
         return body
+
+    def of_camera_setup(self, *, marked: bool) -> Self:
+        """Give the answer with what she said of the sequence: the setup of its camera, or not.
+
+        Args:
+            marked: Whether she marked the sequence as a camera setup (UC-02 V8.2).
+
+        Returns:
+            The same answer, whose record carries the mark.
+        """
+        return replace(self, marked_camera_setup=marked)
 
     def mark_behaviour(self, value: FieldValueId, span: Interval[dt.datetime]) -> "BehaviourSpan":
         """Mark a stretch of the answer's track with one behaviour that the answer names.
@@ -5886,8 +5905,8 @@ class FieldOfASequence:
     record_type: ClassVar[str] = "FieldOfASequence"
 
     @classmethod
-    def create(cls, track: Track, sequence: SequenceId, rules: AnswerRules) -> Self:
-        """Create the field of a sequence that covers a track, with no answer yet.
+    def create(cls, track: Track | None, sequence: SequenceId, rules: AnswerRules) -> Self:
+        """Create the field of a sequence that covers a track, or all of it, with no answer yet.
 
         The identifier derives from the sequence, the observation field and the track, so two
         people who answer one track before an exchange create one field (I-24, D-1114).
@@ -5895,13 +5914,15 @@ class FieldOfASequence:
         Steps that call it: place_box 10.1 and give_stretch 11.1.
 
         Args:
-            track: The track that the field covers.
+            track: The track that the field covers, or None for the whole sequence, whose type
+                of observation a blank answers (UC-02 main.3).
             sequence: The sequence.
             rules: The observation field, with what it lets an answer hold.
 
         Returns:
             The field of the sequence, Unannotated until an answer counts on it.
         """
+        covered = None if track is None else track.id
         return cls(
             state=FieldState.UNANNOTATED,
             final_kind=None,
@@ -5914,9 +5935,9 @@ class FieldOfASequence:
             disputed_blank=False,
             sequence=sequence,
             shown_by=frozenset(),
-            id=field_identifier(sequence, rules.field, track.id),
+            id=field_identifier(sequence, rules.field, covered),
             field=rules.field,
-            track=track.id,
+            track=covered,
             kind=rules.kind,
             several_values=rules.several_values,
             values=rules.values,

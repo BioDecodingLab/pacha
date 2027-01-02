@@ -659,8 +659,12 @@ def test_a_drawn_blank_that_a_later_animal_answer_disputes_stays_in_the_blank_sw
     made = scene.field_row()
     assert (made["state"], made["disputed_blank"]) == (FieldState.FINAL.value, 1)
     listed = str(scene.answers.listed)
-    expected = (listed, ReviewReason.BLANK_DRAWN_FOR_THE_AUDIT.value, drawn_at, 1)
-    assert _queue(scene) == {expected}
+    drawn = (listed, ReviewReason.BLANK_DRAWN_FOR_THE_AUDIT.value, drawn_at, 1)
+    queue = _queue(scene)
+    assert drawn in queue
+    assert {(reason, waits) for _, reason, _, waits in queue - {drawn}} == {
+        (ReviewReason.DISPUTED_BLANK.value, 1)
+    }
 
 
 @pytest.mark.parametrize(("above", "drawn"), [(1e-9, True), (0.0, False)])

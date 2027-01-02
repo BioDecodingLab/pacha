@@ -49,7 +49,7 @@ def _standing(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One key
     answered: bool = False,
     complete: bool = False,
     flagged: bool = False,
-    tracks: int = 1,
+    blank: bool = False,
     in_repair: bool = False,
     returned_at: dt.datetime | None = None,
 ) -> SequenceStanding:
@@ -57,7 +57,7 @@ def _standing(  # noqa: PLR0913  # pylint: disable=too-many-arguments  # One key
         SequenceId(uuid.uuid4()),
         confidence,
         _TIME,
-        OwnStanding(answered, complete, flagged, tracks, in_repair, returned_at),
+        OwnStanding(answered, complete, flagged, blank, in_repair, returned_at),
         returned_at=returned_at,
     )
 
@@ -263,13 +263,13 @@ def test_a_sequence_that_never_was_in_repair_has_no_return() -> None:
     assert returned_during(None, _TIME) is None
 
 
-@given(st.lists(st.tuples(st.booleans(), st.booleans(), st.integers(0, 3)), max_size=40))
+@given(st.lists(st.tuples(st.booleans(), st.booleans(), st.booleans()), max_size=40))
 def test_the_three_counts_add_up_to_the_sequences_she_answered(
-    marks: list[tuple[bool, bool, int]],
+    marks: list[tuple[bool, bool, bool]],
 ) -> None:
     standings = [
-        _standing(None, answered=answered, flagged=answered and flagged, tracks=tracks)
-        for answered, flagged, tracks in marks
+        _standing(None, answered=answered, flagged=answered and flagged, blank=blank)
+        for answered, flagged, blank in marks
     ]
 
     counts = answer_counts(standings)
@@ -280,8 +280,8 @@ def test_the_three_counts_add_up_to_the_sequences_she_answered(
 def test_forty_sequences_give_37_answered_2_flagged_and_1_blank() -> None:
     standings = [
         *(_standing(None, answered=True) for _ in range(37)),
-        *(_standing(None, answered=True, flagged=True, tracks=0) for _ in range(2)),
-        _standing(None, answered=True, tracks=0),
+        *(_standing(None, answered=True, flagged=True, blank=True) for _ in range(2)),
+        _standing(None, answered=True, blank=True),
     ]
 
     assert answer_counts(standings) == AnswerCounts(answered=37, flagged=2, blank=1)

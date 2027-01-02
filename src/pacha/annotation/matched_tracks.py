@@ -582,10 +582,13 @@ def _on_the_answered_field(record: Record, fields: Mapping[JsonValue, JsonValue]
 
 def _field_made_by(record: Record, track: TrackId | None = None) -> FieldOfASequenceId:
     """Give the field that a record names by its sequence, its observation field and its track."""
+    # A blank answers the whole sequence, so its records name no track (UC-02 main.3).
+    covered = record.body["track"]
+    named = None if covered is None else TrackId(uuid.UUID(str(covered)))
     return field_identifier(
         SequenceId(uuid.UUID(str(record.body["sequence"]))),
         ObservationFieldId(uuid.UUID(str(record.body["field"]))),
-        TrackId(uuid.UUID(str(record.body["track"]))) if track is None else track,
+        named if track is None else track,
     )
 
 

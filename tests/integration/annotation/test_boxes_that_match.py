@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pacha.annotation.box_records import BoundingBoxHandler
+from pacha.annotation.held_boxes import HeldBoxes
 from pacha.annotation.sequence_fields import field_identifier
 from pacha.shared_kernel.dtos import Answer, BoxDeletion, FrameRef
 from pacha.shared_kernel.enumerations import AnswerKind, DeletionReach
@@ -18,6 +19,7 @@ from pacha.shared_kernel.records import make_record
 from tests.support.animals_apart import AnimalsApart, digests_of, land_escalation, sign_overlap
 from tests.support.annotation import KEY
 from tests.support.annotation_records import field_record
+from tests.support.answers import blank_answer
 from tests.support.bus import stamp_at
 
 if TYPE_CHECKING:
@@ -276,7 +278,7 @@ def test_an_answer_on_the_whole_sequence_leaves_the_match_of_the_boxes_alone(
         stays, _ = scene.box(0), scene.box(1, 0.9)
         scene.exchange()
         sequence, kind = scene.sequences[0], scene.batch.kinds[0]
-        # No operation writes such an answer yet, so an answer on a track gives the record's body.
+        # An answer on a track gives the body, since a blank would also end her boxes (D-241).
         given = next(each for each in scene.records() if each.type == "Answer")
         whole = {"track": None, "field_of_a_sequence": str(field_identifier(sequence, kind, None))}
         body = {**given.body, **whole}
@@ -287,6 +289,33 @@ def test_an_answer_on_the_whole_sequence_leaves_the_match_of_the_boxes_alone(
         )
 
         assert scene.animals(0) == [stays]
+
+
+def test_her_blank_ends_her_boxes_until_she_answers_the_animal_again(tmp_path: Path) -> None:
+    with AnimalsApart.open(tmp_path) as scene:
+        track, sequence = scene.box(0), scene.sequences[0]
+        computer, voter = scene.computers[0], scene.voters[0]
+        held = HeldBoxes(computer.own.connection, None)
+        scene.exchange()
+        # No blank ends the box of this other person, whatever the first one saves.
+        scene.box(1, track=track)
+        read = []
+        for blank in (False, True, False):
+            if blank:
+                computer.service.record_sequence_answers(
+                    voter.person, voter.assignment, sequence, blank_answer(sequence)
+                )
+            else:
+                scene.answer(0, track, next(iter(scene.batch.behaviours[1])))
+            scene.exchange()
+            read.append(
+                tuple(
+                    voter.person in of[track]
+                    for of in (held.placed(sequence), held.answered(sequence))
+                )
+            )
+
+        assert read == [(True, True), (False, False), (True, True)]
 
 
 def test_two_animals_stay_apart_while_the_record_of_her_field_is_on_its_way(tmp_path: Path) -> None:

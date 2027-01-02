@@ -8,13 +8,19 @@ and a coordinator cancels, so the reads stay true to the rows that Annotation de
 import uuid
 from pathlib import Path
 
+import pytest
+
+from pacha.annotation.consensus.limits import ConsensusLimits
+from pacha.annotation.domain import BatchPeople
 from pacha.shared_kernel.dtos import OpenBatchHold, SequenceStateCount
 from pacha.shared_kernel.enumerations import AnswerDisposition, Role, SequenceState
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import BatchCode, PersonId
 from pacha.shared_kernel.views import AnswerView, BatchView, FieldOfASequenceView, OwnerFile
 from tests.support.annotation import PartitionWorld
+from tests.support.batch_places import people_still_allowed
 from tests.support.consensus import FoundedBatch
+from tests.support.whole_answers import AnsweredSequence
 
 type Work = tuple[list[SequenceStateCount], int, list[OpenBatchHold]]
 
@@ -72,3 +78,61 @@ def test_the_work_on_two_sequences_follows_their_answers_until_a_cancellation_di
         0,
         [],
     )
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        pytest.param(("Vacía",), id="nobody reports an animal"),
+        # Her blank leaves the track's type and behaviour without an answer in force (UC-02 V10).
+        pytest.param(("Animal", "Vacía"), id="the first person corrects her animal"),
+    ],
+)
+def test_a_sequence_that_five_people_call_blank_is_complete_and_asks_nobody_more(
+    tmp_path: Path, first: tuple[str, ...]
+) -> None:
+    with PartitionWorld.open(tmp_path, counts_places=True) as world:
+        sequence = AnsweredSequence(world, tmp_path)
+        asked = []
+        for answers in (first, *[("Vacía",)] * 4):
+            voter = sequence.batch.take()
+            for kind in answers:
+                sequence.save(voter, kind)
+            sequence.batch.arrive_waiting()
+            asked.append(people_still_allowed(sequence.batch))
+
+        states, _answers, _holds = _work_of(sequence.batch)
+
+    # Without a detector that finds nothing, a blank takes five annotators. Nobody answers the
+    # behaviour, which the batch asks too, since a blank has no animal.
+    assert asked == [4, 3, 2, 1, 0]
+    assert states == [SequenceStateCount(state=SequenceState.COMPLETE, count=1)]
+
+
+def test_an_animal_that_a_coordinator_discards_leaves_a_blank_sequence_complete(
+    tmp_path: Path,
+) -> None:
+    with PartitionWorld.open(tmp_path) as world:
+        sequence = AnsweredSequence(world, tmp_path)
+        coordinator = world.people.give(PersonId(uuid.uuid4()), Role.COORDINATOR)
+        mistaken, *others = [sequence.batch.take() for _ in range(6)]
+        sequence.save(mistaken, "Animal")
+        for voter in others:
+            sequence.save(voter, "Vacía")
+        world.service.end_batch(mistaken.person, mistaken.assignment)
+        sequence.batch.arrive_waiting()
+
+        # The batch counts its places as the discard will leave them, before the discard arrives.
+        places = ConsensusLimits(world.own).people_allowed(
+            sequence.batch.offer.batch, BatchPeople(), sequence.answers_of(mistaken)
+        )
+        asked = {sequence.batch.kinds[0], sequence.batch.behaviours[0]}
+        world.service.discard_assignment_answers(
+            coordinator, mistaken.assignment, "a moving branch", asked
+        )
+        sequence.batch.arrive_waiting()
+
+        states, _answers, _holds = _work_of(sequence.batch)
+
+    assert places == 0
+    assert states == [SequenceStateCount(state=SequenceState.COMPLETE, count=1)]

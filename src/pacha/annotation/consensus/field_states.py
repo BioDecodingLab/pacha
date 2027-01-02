@@ -16,10 +16,11 @@ same states (C52 of D-1079). The state columns of ``field_of_a_sequence``, the v
 Final field in ``field_of_a_sequence_final_values`` and the values ahead of each field that is not
 Final in ``field_of_a_sequence_values_ahead`` are a read model, and no record ever carries a
 state. The review queue follows each judgement, and the draw of the random check follows each
-sequence whose fields are all Final (pacha.annotation.consensus.review_queue). Beside the
-answers, the rule reads every version of the rule with its arrival and its sensitive species,
-the blank of «Tipo de observación», the detector's boxes on the sequence by their arrival and,
-through Synchronisation and membership's view, the experts on hand when each answer arrived
+sequence whose fields are all Final or spared by a Final blank
+(pacha.annotation.consensus.review_queue). Beside the answers, the rule reads every version of the
+rule with its arrival and its sensitive species, the blank of «Tipo de observación», the detector's
+boxes on the sequence by their arrival and, through Synchronisation and membership's view, the
+experts on hand when each answer arrived
 (D-273, D-277, D-741, D-1095). An individual field also reads the merges that arrived, and gives
 its answers no vote while the species field of its track is not Final (UC-48 E9, D-286). It asks
 the sensitive target when that field is Final on a sensitive species (D-727).
@@ -36,6 +37,7 @@ from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any, Final
 
+from pacha.annotation.answering import COUNT_COLUMN
 from pacha.annotation.batch_recount import CompleteSequences
 from pacha.annotation.consensus.calibrated import (
     LAST_RECORD,
@@ -45,6 +47,7 @@ from pacha.annotation.consensus.calibrated import (
     Weights,
 )
 from pacha.annotation.consensus.corrections import CorrectionQueue
+from pacha.annotation.consensus.counts import is_raised
 from pacha.annotation.consensus.detector import Detector
 from pacha.annotation.consensus.evidence import FieldEvidence, FieldPlace
 from pacha.annotation.consensus.experts import (
@@ -86,6 +89,12 @@ from pacha.annotation.consensus.species_list import (
     read_species_list,
 )
 from pacha.annotation.consensus.taxa import NO_ACCEPTED_RANKS, NO_PLACEMENT
+from pacha.annotation.consensus.whole_answers import (
+    WholeAnswers,
+    animals_of_species,
+    holds_a_blank,
+    judged_together,
+)
 from pacha.annotation.defaults import RULE_PARAMETERS, RuleValues
 from pacha.annotation.doubt_reads import passed_to_nobody
 from pacha.annotation.emptied import EmptiedAssignments
@@ -391,6 +400,18 @@ class FieldStates:
                 "UPDATE field_of_a_sequence SET needs_another_expert = ? WHERE id = ?",
                 (judgement.needs_another_expert, str(field)),
             )
+
+    def judged_together(self, fields: Iterable[FieldOfASequenceId]) -> list[FieldOfASequenceId]:
+        """Name the other fields of the same sequences whose reading the given fields change.
+
+        Args:
+            fields: The fields that a record touched.
+
+        Returns:
+            The sequence's blank for an answer on an animal, the animals' fields for a blank, and
+            the counts for a species.
+        """
+        return judged_together(self._connection, fields)
 
     def dependents_of(self, species: FieldOfASequenceId) -> list[FieldOfASequenceId]:
         """Give the fields of the same animal that depend on a species field.
@@ -804,11 +825,7 @@ class FieldStates:
             reading.versions,
             ()
             if silent
-            else tuple(
-                each
-                for each in self._answers(field, place.organisation)
-                if each.answer not in without
-            ),
+            else self._answers_read(field, place, shape, without, whole_sequence=track is None),
             tuple(self._not_counted(field)),
             self._detector(str(sequence)),
             tuple(arrived_moves(self._connection)) if individual else (),
@@ -1065,17 +1082,51 @@ class FieldStates:
             for value, added_at in rows
         )
 
+    def _answers_read(
+        self,
+        field: FieldOfASequenceId,
+        place: FieldPlace,
+        shape: FieldShape,
+        without: frozenset[ObservationId],
+        *,
+        whole_sequence: bool,
+    ) -> tuple[CountedAnswer, ...]:
+        # A person answers the whole sequence at once, so her newer blank takes the place of her
+        # answers on its animals, and her newer answers on them take the place of her blank. An
+        # animal that anyone reports also disputes the blank (D-241, D-277, D-978).
+        own = self._answers(field, place.organisation, without)
+        added: list[CountedAnswer] = []
+        if not whole_sequence:
+            # Few sequences hold a blank, and the others cost one look at their fields.
+            if own and holds_a_blank(self._connection, place.sequence):
+                added = WholeAnswers(self._connection, place.sequence, without).blanks_over(own)
+        elif shape.animal_value is not None:
+            others = WholeAnswers(self._connection, place.sequence, without)
+            added = others.reports(shape.animal_value)
+        return (
+            *own,
+            *(
+                replace(each, on_hand=self._on_hand(place.organisation, each.arrival))
+                for each in added
+            ),
+        )
+
     def _answers(
-        self, field: FieldOfASequenceId, organisation: OrganisationId
+        self,
+        field: FieldOfASequenceId,
+        organisation: OrganisationId,
+        without: frozenset[ObservationId],
     ) -> list[CountedAnswer]:
         rows = self._connection.execute(_COUNTED_ANSWERS, (str(field),)).fetchall()
-        return self._counted(rows, field, organisation)
+        read = self._counted(rows, field, organisation, without)
+        return [each for each in read if each.answer not in without]
 
     def _counted(
         self,
         rows: Sequence[tuple[Any, ...]],
         field: FieldOfASequenceId,
         organisation: OrganisationId,
+        without: frozenset[ObservationId] = frozenset(),
     ) -> list[CountedAnswer]:
         chosen: dict[str, set[FieldValueId]] = {}
         for answer, value in self._connection.execute(
@@ -1084,6 +1135,11 @@ class FieldStates:
             (str(field),),
         ):
             chosen.setdefault(str(answer), set()).add(FieldValueId(uuid.UUID(str(value))))
+        animals = (
+            self._animals_counted(field, organisation, without)
+            if any(row[6] is not None for row in rows)
+            else {}
+        )
         return [
             CountedAnswer(
                 answer=ObservationId(uuid.UUID(str(answer))),
@@ -1096,9 +1152,32 @@ class FieldStates:
                 flagged=bool(flagged),
                 made_at=_instant(made_at),
                 on_hand=self._on_hand(organisation, _arrival(arrived_at, answer)),
+                raised_by_hand=number is not None
+                and is_raised(float(number), animals.get(PersonId(uuid.UUID(str(author))))),
             )
             for answer, author, arrived_at, role, kind, flagged, number, made_at, named in rows
         ]
+
+    def _animals_counted(
+        self,
+        field: FieldOfASequenceId,
+        organisation: OrganisationId,
+        without: frozenset[ObservationId],
+    ) -> dict[PersonId, int]:
+        # A count is raised by hand when it exceeds the animals that its author named as the
+        # species of its own animal. Nobody raises any other number, so no other field has an
+        # entry (D-693, UC-02 E5).
+        found = self._connection.execute(
+            "SELECT s.sequence, s.track FROM field_of_a_sequence s"
+            " JOIN observation_field f ON f.id = s.field"
+            " WHERE s.id = ? AND s.track IS NOT NULL AND f.camtrap_column = ?",
+            (str(field), COUNT_COLUMN),
+        ).fetchone()
+        if found is None:
+            return {}
+        sequence, track = (uuid.UUID(str(each)) for each in found)
+        alike = animals_of_species(self._connection, organisation, SequenceId(sequence), without)
+        return {author: count for (author, on), count in alike.items() if on == track}
 
     @staticmethod
     def _named(individual: object) -> frozenset[FieldValueId]:
@@ -1381,8 +1460,9 @@ class FieldJudge:
         # The match may have made the species of an animal just now. The fields that depend on it
         # are then judged after it, as every other dependent field is (D-865).
         judged = self._judge(states, _with_dependents(states, touched), arrival)
-        # A sequence whose asked fields are all Final is complete, and its open batch frees it,
-        # once the record that changed the fields has arrived (D-904, D-370).
+        # A sequence whose asked fields are all Final, or spared by a Final blank, is complete, and
+        # its open batch frees it once the record that changed the fields has arrived (D-904,
+        # D-277, D-370).
         CompleteSequences(self._connection).judge_fields(judged, arrival)
         if arrival is not None:
             emptied.complete(working, record, arrival, hers=hers)
@@ -1428,7 +1508,10 @@ def _with_dependents(
 ) -> list[FieldOfASequenceId]:
     # A species that changes moves the fields that depend on it, so they are judged after every
     # field that the record touched, the species among them (D-865).
-    fields = list(dict.fromkeys(touched))
+    # A blank and the answers on the animals of its sequence read each other, and so do a count and
+    # the species beside it, so these fields are judged with the ones that the record touched.
+    given = list(touched)
+    fields = list(dict.fromkeys((*given, *states.judged_together(given))))
     dependents = dict.fromkeys(
         dependent for field in fields for dependent in states.dependents_of(field)
     )

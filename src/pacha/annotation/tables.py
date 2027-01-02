@@ -86,7 +86,9 @@ TABLES: Final = Tables(
             '  "assignment" TEXT, -- A85: Assignment\n'
             '  "accepted_from" TEXT NOT NULL, -- frozenset[ModelId]: the models she accepted\n'
             "  -- Optional[bool]: whether the arrival check refused its record\n"
-            '  "refused_on_arrival" INTEGER\n'
+            '  "refused_on_arrival" INTEGER,\n'
+            "  -- Optional[bool]: whether she marked a camera setup, or None for nothing said\n"
+            '  "marked_camera_setup" INTEGER\n'
             ") STRICT"
         ),
         (
@@ -550,7 +552,7 @@ TABLES: Final = Tables(
         ),
         (
             'CREATE TABLE "final_sequence" (\n'
-            '  "sequence" TEXT NOT NULL PRIMARY KEY, -- SequenceId: its fields are all Final\n'
+            '  "sequence" TEXT NOT NULL PRIMARY KEY, -- SequenceId: the sequence is complete\n'
             '  "organisation" TEXT NOT NULL -- OrganisationId\n'
             ") STRICT"
         ),
@@ -558,7 +560,7 @@ TABLES: Final = Tables(
             'CREATE TABLE "final_sequence_surveys" (\n'
             "  -- SurveyId: an annotation batch of it held the sequence\n"
             '  "survey" TEXT NOT NULL,\n'
-            '  "sequence" TEXT NOT NULL, -- SequenceId: its fields are all Final\n'
+            '  "sequence" TEXT NOT NULL, -- SequenceId: the sequence is complete\n'
             '  PRIMARY KEY ("survey", "sequence")\n'
             ") STRICT"
         ),
@@ -1127,6 +1129,11 @@ TABLES: Final = Tables(
             'CREATE INDEX "answer_by_not_counted_reason"\n'
             '  ON "answer" ("not_counted_reason")\n'
             '  WHERE "counted" = 0'
+        ),
+        (
+            'CREATE INDEX "answer_by_state"\n'
+            '  ON "answer" ("state")\n'
+            '  WHERE "marked_camera_setup" = 1'
         ),
         ('CREATE INDEX "answer_marking_by_answer"\n  ON "answer_marking" ("answer")'),
         ('CREATE INDEX "answer_reply_opening_by_answer"\n  ON "answer_reply_opening" ("answer")'),

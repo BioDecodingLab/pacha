@@ -75,13 +75,21 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.records import Record
 from tests.acceptance.steps.scenario import PENDING, Step
-from tests.scenario_bindings.annotation import uc_02_changes, uc_02_offline, uc_02_recovery
+from tests.scenario_bindings.annotation import (
+    uc_02_changes,
+    uc_02_ending,
+    uc_02_offline,
+    uc_02_recovery,
+)
+from tests.scenario_bindings.annotation.uc_02_blank import BlankSteps
 from tests.scenario_bindings.annotation.uc_02_changes import ChangeSteps
 from tests.scenario_bindings.annotation.uc_02_complete import SEQUENCES, CompleteSteps
 from tests.scenario_bindings.annotation.uc_02_doubts import DoubtSteps
+from tests.scenario_bindings.annotation.uc_02_ending import EndingSteps
 from tests.scenario_bindings.annotation.uc_02_following import FollowingSteps
 from tests.scenario_bindings.annotation.uc_02_guide import GuideSteps
 from tests.scenario_bindings.annotation.uc_02_offline import OfflineSteps
+from tests.scenario_bindings.annotation.uc_02_people import PeopleSteps
 from tests.scenario_bindings.annotation.uc_02_proposals import ProposalSteps
 from tests.scenario_bindings.annotation.uc_02_ranks import RankSteps
 from tests.scenario_bindings.annotation.uc_02_recompute import RecomputeSteps
@@ -101,36 +109,10 @@ _BAND: Final = HeightBand(from_metres=3500, to_metres=4000)
 """The invented 500 m band of station KUY03's altitude, which the main flow shows (UC-02 main.2)."""
 # The dictionary gives the ready doubt in English; the screen and the record carry its Spanish.
 _READY_TEXTS: Final = {"I don't know": READY_DOUBT}
+_VARIANTS: Final = (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 14, 16, 18, 19, 20)
+_EXCEPTIONS: Final = (1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15)
 _MINE: Final = frozenset(
-    {
-        "main",
-        "V1",
-        "V2",
-        "V3",
-        "V4",
-        "V5",
-        "V7",
-        "V11",
-        "V13",
-        "V14",
-        "V16",
-        "V18",
-        "V19",
-        "V20",
-        "E1",
-        "E2",
-        "E3",
-        "E4",
-        "E5",
-        "E9",
-        "E10",
-        "E11",
-        "E13",
-        "E15",
-        "E8",
-        "E12",
-        "E14",
-    }
+    {"main", *(f"V{number}" for number in _VARIANTS), *(f"E{number}" for number in _EXCEPTIONS)}
 )
 """The flows whose steps this binding performs; every other flow reports pending."""
 _STEPS_WAIT: Final = "its steps wait for the task that builds the rest of UC-02's operations"
@@ -147,6 +129,7 @@ _SEQUENCES: Final = {
     "V19": SEQUENCES,
     **REPAIR_SEQUENCES,
     **uc_02_changes.SIZES,
+    **uc_02_ending.SIZES,
     **uc_02_offline.SIZES,
     **uc_02_recovery.SIZES,
 }
@@ -214,7 +197,10 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
     doubts: DoubtSteps = field(init=False)
     recompute: RecomputeSteps = field(init=False)
     changes: ChangeSteps = field(init=False)
+    blank: BlankSteps = field(init=False)
+    ending: EndingSteps = field(init=False)
     offline: OfflineSteps = field(init=False)
+    people: PeopleSteps = field(init=False)
     recovery: RecoverySteps = field(init=False)
 
     def __post_init__(self) -> None:
@@ -229,7 +215,10 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         self.ranks = RankSteps(self, self.experts)
         self.doubts = DoubtSteps(self)
         self.changes = ChangeSteps(self)
+        self.blank = BlankSteps(self)
+        self.ending = EndingSteps(self, self.changes)
         self.offline = OfflineSteps(self, self.changes)
+        self.people = PeopleSteps(self)
         self.recovery = RecoverySteps(self)
 
     @classmethod
@@ -309,6 +298,9 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         _refuse_other_flows(step)
         parts = (
             self.changes,
+            self.blank,
+            self.ending,
+            self.people,
             self.offline,
             self.complete,
             self.repair,
@@ -570,6 +562,9 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         _refuse_other_flows(step)
         parts = (
             self.changes,
+            self.blank,
+            self.ending,
+            self.people,
             self.offline,
             self.complete,
             self.repair,
@@ -775,6 +770,9 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         _refuse_other_flows(step)
         for steps in (
             self.changes,
+            self.blank,
+            self.ending,
+            self.people,
             self.offline,
             self.complete,
             self.guides,
@@ -1070,6 +1068,7 @@ class AnswerWorld:  # pylint: disable=too-many-instance-attributes  # One annota
         """Digest the module's file and what the world's fakes kept."""
         digest = hashlib.sha256(str(database_digest(self.world.own.connection)).encode())
         digest.update(snapshot_of(self.repair.beside))
+        digest.update(self.people.snapshot())
         digest.update(
             f"{len(self.world.outbox.appended)}:{len(self.world.history.arrivals)}".encode()
         )

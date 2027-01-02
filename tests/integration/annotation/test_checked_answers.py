@@ -505,13 +505,13 @@ def test_an_organisation_learns_only_from_its_own_fields(tmp_path: Path) -> None
         assert checks.learn().records == {}
 
 
-def test_an_answer_without_a_kept_role_supersedes_her_earlier_one_and_teaches_nothing(
+def test_neither_an_answer_without_a_kept_role_nor_the_one_it_replaced_teaches(
     tmp_path: Path,
 ) -> None:
     """D-914 and D-241: an answer whose assignment was unknown at its arrival kept no role.
 
-    That answer names no role group to learn her among, yet supersedes her answer of minute 1,
-    as the vote reads it, so neither answer teaches.
+    That answer names no role group to learn her among, and the judge ended her answer of minute
+    1 when it arrived, so neither answer teaches.
     """
     with _checks(tmp_path) as checks:
         expert, annotator = _people(2)
@@ -520,6 +520,12 @@ def test_an_answer_without_a_kept_role_supersedes_her_earlier_one_and_teaches_no
         checks.answer(field, expert, Role.EXPERT, male)
         checks.answer(field, annotator, Role.ANNOTATOR, male, minute=1)
         checks.answer(field, annotator, None, male, minute=5)
+        with checks.rules.world.by_hand() as rows:
+            rows.execute(
+                "UPDATE answer SET state = 'Superseded'"
+                " WHERE classified_by = ? AND author_role = ?",
+                (str(annotator), Role.ANNOTATOR.value),
+            )
 
         assert checks.learn().records == {}
 

@@ -11,6 +11,7 @@ import pytest
 from pacha.shared_kernel.enumerations import FieldState, SequenceState
 from pacha.shared_kernel.identifiers import ObservationFieldId
 from pacha.shared_kernel.sequence_states import (
+    RowState,
     StatesByField,
     field_state,
     is_complete,
@@ -19,9 +20,11 @@ from pacha.shared_kernel.sequence_states import (
 
 SPECIES: Final = ObservationFieldId(uuid.UUID(int=1))
 SEX: Final = ObservationFieldId(uuid.UUID(int=2))
-FINAL: Final = FieldState.FINAL
-OPEN: Final = FieldState.OPEN
-UNANNOTATED: Final = FieldState.UNANNOTATED
+KIND: Final = ObservationFieldId(uuid.UUID(int=3))
+FINAL: Final = RowState(FieldState.FINAL, final_blank=False)
+BLANK: Final = RowState(FieldState.FINAL, final_blank=True)
+OPEN: Final = RowState(FieldState.OPEN, final_blank=False)
+UNANNOTATED: Final = RowState(FieldState.UNANNOTATED, final_blank=False)
 
 
 def test_a_sequence_is_not_complete_while_an_asked_field_has_no_answer() -> None:
@@ -36,13 +39,34 @@ def test_a_sequence_is_not_complete_while_an_asked_field_has_no_answer() -> None
     ids=["every track Final", "one track Open", "unannotated", "no row"],
 )
 def test_a_field_answered_per_animal_is_final_only_when_every_track_is(
-    rows: list[FieldState], *, complete: bool
+    rows: list[RowState], *, complete: bool
 ) -> None:
     assert is_complete({SPECIES}, {SPECIES: rows}) is complete
 
 
 def test_a_batch_that_asks_no_field_has_only_complete_sequences() -> None:
     assert is_complete(frozenset(), {})
+
+
+@pytest.mark.parametrize(
+    ("states", "complete"),
+    [
+        pytest.param({KIND: [BLANK]}, True, id="nobody answered the species"),
+        pytest.param({KIND: [BLANK, BLANK]}, True, id="a track typed blank too"),
+        pytest.param({KIND: [BLANK, FINAL]}, False, id="one track that is no blank"),
+        pytest.param({KIND: [BLANK, UNANNOTATED]}, True, id="a track without an answer"),
+        pytest.param(
+            {KIND: [BLANK], SPECIES: [FINAL, UNANNOTATED]}, True, id="a species without an answer"
+        ),
+        pytest.param({KIND: [FINAL]}, False, id="Final as another type"),
+        pytest.param({KIND: [BLANK], SPECIES: [OPEN]}, False, id="an open species"),
+        pytest.param({KIND: [BLANK], SPECIES: [FINAL]}, True, id="a Final species"),
+    ],
+)
+def test_a_final_blank_spares_what_no_answer_in_force_holds(
+    states: StatesByField, *, complete: bool
+) -> None:
+    assert is_complete({KIND, SPECIES}, states) is complete
 
 
 @pytest.mark.parametrize(
