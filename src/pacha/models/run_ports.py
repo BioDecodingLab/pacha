@@ -259,12 +259,14 @@ class ScopeMedium:
         sequence: Its sequence.
         size: Its size in megabytes, the unit of ``StoreRoom.free_room``.
         left_out: Why no run reads it, such as a failed check or the bin, or None (D-956).
+        length: A clip's length; None for a photo and for a clip whose length is unknown.
     """
 
     medium: MediaId
     sequence: SequenceId
     size: float
     left_out: LeftOutReason | None = None
+    length: dt.timedelta | None = None
 
 
 class PlanViews(Protocol):

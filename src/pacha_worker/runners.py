@@ -1,23 +1,26 @@
-"""The runners of the job kinds that this worker runs, each one medium or batch per step.
+"""The runners of the job kinds that this worker runs, each one medium, frame or batch per step.
 
 A sheet of Recompute, Inference or CheckPhoto finds the boxes of each of its media and names them
-with the sheet's classifiers (pacha_worker.naming), and a sheet of Timing measures how long its
-model takes on them. A sheet of Training trains a classifier with PyTorch from the training pack,
-and a sheet of Evaluation scores its media with ONNX Runtime. A sheet of Resume continues a
-training run from its checkpoint, an evaluation after its last medium scored, or an inference run
-over the media that its sheet still lists. A sheet of FillTrack follows an animal from the boxes
-that a person placed and fills the track between them with the filling model
-(pacha_worker.filling). The function runners gives each kind its runner, so the task that adds a
-kind adds a runner and one line (C13 of D-1066).
+with the sheet's classifiers (pacha_worker.naming). A clip gives the boxes of its read frames, one
+frame per step (pacha_worker.clip_frames). A sheet of Timing measures how long its model takes on
+its photos. A sheet of Training trains a classifier with PyTorch from the training pack, and a
+sheet of Evaluation scores its media with ONNX Runtime. A sheet of Resume continues a training run
+from its checkpoint, an evaluation after its last medium scored, or an inference run over the media
+that its sheet still lists. A sheet of FillTrack follows an animal from the boxes that a person
+placed and fills the track between them with the filling model (pacha_worker.filling). The function
+runners gives each kind its runner, so the task that adds a kind adds a runner and one line (C13 of
+D-1066).
 """
 
 import time
 from collections.abc import Callable, Mapping
+from contextlib import closing
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
+import av
 from PIL import Image
 
 from pacha.models.worker_messages import (
@@ -27,8 +30,10 @@ from pacha.models.worker_messages import (
     JobSheet,
     MediumUnread,
     Timed,
+    is_clip,
 )
 from pacha.shared_kernel.enumerations import StopReason
+from pacha_worker.clip_frames import read_frames
 from pacha_worker.detection import (
     UNREADABLE,
     OnnxDetector,
@@ -160,27 +165,68 @@ class Detection:
     def __call__(self, sheet: JobSheet) -> Steps:
         """Run the sheet's detector on each of its media and its classifiers on the boxes.
 
+        A clip takes one step for each of its read frames, and reports the boxes of all of them
+        at its end.
+
         Args:
             sheet: The job sheet.
 
         Yields:
-            The boxes of each medium with their rankings, or why the medium could not be read.
+            The boxes of each medium with their rankings, or why the medium could not be read,
+            and None after each read frame of a clip.
         """
         detector = self.detectors.of(sheet)
         classifiers = self.classifiers.of(sheet)
+        find = partial(_boxes_in, sheet, detector, classifiers)
         for medium in sheet.media_paths:
+            if is_clip(medium):
+                yield from _clip_steps(sheet, medium, find)
+                continue
             try:
                 photo = open_photo(medium)
             except UNREADABLE as error:
                 yield MediumUnread(subject=sheet.subject, medium=medium, reason=str(error))
                 continue
-            # The copy is made in memory for this job, so the stored photo never changes (UC-02
-            # V16). The classifiers read it too, because a recompute records one input for all of
-            # its proposals (UC-02 V16.2).
-            seen = brighten(photo) if sheet.settings.brighter_copy else photo
-            boxes = detector.detect(seen, sheet.settings.lowest_score)
-            named = name_boxes(seen, boxes, classifiers)
-            yield Detected(subject=sheet.subject, medium=medium, boxes=named)
+            yield Detected(subject=sheet.subject, medium=medium, boxes=find(photo))
+
+
+def _boxes_in(
+    sheet: JobSheet,
+    detector: Detector,
+    classifiers: tuple[LoadedClassifier, ...],
+    picture: Image.Image,
+) -> tuple[DetectedBox, ...]:
+    """Find and name the boxes of one picture, a photo or a read frame of a clip."""
+    # The copy is made in memory for this job, so the stored medium never changes (UC-02 V16).
+    # The classifiers read it too, because a recompute records one input for all of its proposals
+    # (UC-02 V16.2).
+    seen = brighten(picture) if sheet.settings.brighter_copy else picture
+    boxes = detector.detect(seen, sheet.settings.lowest_score)
+    return name_boxes(seen, boxes, classifiers)
+
+
+def _clip_steps(
+    sheet: JobSheet, clip: Path, find: Callable[[Image.Image], tuple[DetectedBox, ...]]
+) -> Steps:
+    """Find the boxes of each read frame of a clip, one step each, and report them together.
+
+    A step for each frame lets a stop or a quick job wait for one frame at most (S7 of D-1061).
+    The clip ends in one message, so the journal of a run keeps a clip whole or not at all.
+    """
+    boxes: list[DetectedBox] = []
+    try:
+        with closing(read_frames(clip, sheet.settings.frame_stride)) as frames:
+            for read in frames:
+                boxes.extend(
+                    found.model_copy(update={"instant": read.instant})
+                    for found in find(read.picture)
+                )
+                yield None
+    except av.FFmpegError as error:
+        yield MediumUnread(subject=sheet.subject, medium=clip, reason=str(error))
+        return
+    best_first = tuple(sorted(boxes, key=lambda found: -found.score))
+    yield Detected(subject=sheet.subject, medium=clip, boxes=best_first)
 
 
 @dataclass(frozen=True, slots=True)

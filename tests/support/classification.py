@@ -277,6 +277,7 @@ class ModelsWorld:
                 left_out=lambda _sequences: frozenset(),
                 journals=folder / "journals",
                 fields=FakeRunFields(animals={ANIMAL}),
+                frame_stride=lambda: None,
             )
             yield cls(
                 folder,
@@ -322,6 +323,7 @@ class ModelsWorld:
                 left_out=lambda _sequences: frozenset(),
                 journals=self.folder / "journals",
                 fields=FakeRunFields(animals={ANIMAL}),
+                frame_stride=lambda: None,
             )
             yield own, CardClassifications(own, ports), fake
 

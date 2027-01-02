@@ -54,6 +54,7 @@ def models_on(
             left_out=lambda _sequences: frozenset(),
             journals=folder / "journals",
             fields=fields or FakeRunFields(),
+            frame_stride=lambda: None,
         )
         yield CardClassifications(own, ports), worker, own
 

@@ -35,7 +35,7 @@ from pacha.models.worker_messages import FromWorker
 from pacha.shared_kernel.files import Module, OwnFile
 from pacha.shared_kernel.identifiers import ComputerKeyId
 from pacha.shared_kernel.services import MarkedTime, TrustedClock
-from pacha.shared_kernel.views import ComputerView, OwnerFile
+from pacha.shared_kernel.views import ComputerView, OrganisationView, OwnerFile
 from pacha.shared_kernel.work import BackgroundWork
 from pacha.synchronisation.ports import SecretStoreError, TimeSourceError
 
@@ -266,7 +266,9 @@ def model_lines(parts: LineParts) -> ModelLines:
     media = parts.folder / MEDIA_STORE_FOLDER
     # Synchronisation registers each computer's key with its person, so the runs that a restart
     # takes up are signed by the person whom its view gives (D-1057; UC-33 E10).
-    computers = ComputerView(OwnerFile.of(parts.folder, Module.SYNCHRONISATION))
+    synchronisation = OwnerFile.of(parts.folder, Module.SYNCHRONISATION)
+    computers = ComputerView(synchronisation)
+    organisation = OrganisationView(synchronisation)
 
     def lines(worker: WorkerPort, signing: SigningInForce) -> Lines:
         files = LocalModelFiles(models)
@@ -282,6 +284,7 @@ def model_lines(parts: LineParts) -> ModelLines:
             left_out=partial(media_that_no_run_reads, media_view(parts.folder)),
             journals=parts.folder / RUN_JOURNALS_FOLDER,
             fields=AnnotationRunFields.in_folder(parts.folder),
+            frame_stride=organisation.inference_frame_stride,
         )
         filling = FollowingPorts(
             outbox=parts.outbox,

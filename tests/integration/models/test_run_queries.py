@@ -347,6 +347,29 @@ def test_the_plan_leaves_out_the_media_that_no_run_reads(world: ModelsWorld) -> 
     assert room.media_needed == 5.0
 
 
+@pytest.mark.parametrize(("stride", "seconds"), [(None, 18), (15, 33)])
+def test_the_plan_times_a_clip_as_its_read_frames_and_counts_it_as_one_medium(
+    world: ModelsWorld, stride: int | None, seconds: int
+) -> None:
+    current_detector(world)
+    imported = world.import_card([1])
+    (sequence,) = imported.sequences
+    clip = ScopeMedium(MediaId(uuid.uuid4()), sequence, 40.0, length=dt.timedelta(seconds=15))
+    world.run_views.media[sequence] = [
+        one_medium(sequence),
+        ScopeMedium(MediaId(uuid.uuid4()), sequence, 2.0),
+        clip,
+    ]
+    world.run_views.plan_settings = dataclasses.replace(
+        world.run_views.plan_settings, frame_stride=stride
+    )
+
+    plan = world.service.get_inference_plan(PRACTITIONER, request_over(imported))
+
+    (run,) = plan.runs
+    assert (run.media_to_classify, run.estimated_time) == (3, dt.timedelta(seconds=seconds))
+
+
 def test_the_plan_counts_once_each_sequence_chosen_classified_and_left_out_ones_too(
     world: ModelsWorld,
 ) -> None:

@@ -1,4 +1,4 @@
-"""Unit tests of the line of runs when a save, a subscriber or the worker's program fails.
+"""Unit tests of the line of runs when a save, a read, a subscriber or the worker's program fails.
 
 One long run holds the worker at a time, so a failure that kept its place would stop every run
 behind it until PACHA opened again, and PACHA stays in the system tray for days (D-1060). Each
@@ -27,7 +27,14 @@ from pacha.shared_kernel.records import Record
 from tests.support.bus import arrival
 from tests.support.file_lock import locked
 from tests.support.inference import current_detector, runs
-from tests.support.models import COORDINATOR, KEY, PRACTITIONER, FakeOutbox, ModelsWorld
+from tests.support.models import (
+    COORDINATOR,
+    KEY,
+    PRACTITIONER,
+    FakeOutbox,
+    FakeStride,
+    ModelsWorld,
+)
 from tests.support.run_line import (
     current_model,
     cut_and_open,
@@ -203,6 +210,55 @@ def test_a_waiting_run_whose_turn_the_list_refuses_works_and_shows_it_at_a_later
         assert task_of(world, second).state is TaskState.RUNNING
         assert (state(world, third), task_of(world, third).state) == ("Queued", TaskState.QUEUED)
         assert [sheet.subject for sheet in world.worker.submitted] == [str(first), str(second)]
+
+
+def test_a_waiting_run_whose_stride_cannot_be_read_goes_out_at_a_later_look(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The stride lies in Synchronisation's file, which another program may lock (UC-33 E8).
+    with ModelsWorld.open(tmp_path) as world:
+        first, second, third = start_runs(world, [1], [1], [1])
+        lock = _Lock.on(monkeypatch, FakeStride, "__call__")
+        with pytest.raises(sqlcipher.OperationalError):
+            end(world, world.worker.submitted[0])
+        assert state(world, second) == "Queued"
+
+        lock.held = False
+        world.runs.start_owed()
+
+        assert (state(world, second), state(world, third)) == ("Running", "Queued")
+        assert [sheet.subject for sheet in world.worker.submitted] == [str(first), str(second)]
+
+
+def test_a_start_whose_stride_cannot_be_read_leaves_no_run_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        current_detector(world)
+        world.runs.start_owed()
+        card = world.import_card([1])
+        _Lock.on(monkeypatch, FakeStride, "__call__")
+
+        with pytest.raises(sqlcipher.OperationalError):
+            start_over(world, card)
+
+        assert not run_records(world)
+
+
+def test_a_retry_whose_stride_cannot_be_read_leaves_the_run_for_a_later_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        (run,) = start_runs(world, [1])
+        cut_and_open(world)
+        lock = _Lock.on(monkeypatch, FakeStride, "__call__")
+        with pytest.raises(sqlcipher.OperationalError):
+            world.service.retry_inference_run(PRACTITIONER, run)
+
+        lock.held = False
+        world.service.retry_inference_run(PRACTITIONER, run)
+
+        assert (state(world, run), len(world.worker.submitted)) == ("Running", 2)
 
 
 def _retry_after_a_cut(world: ModelsWorld) -> InferenceRunId:

@@ -3991,8 +3991,8 @@ class MediaView(ReadOnlyView):
             Their media, in no set order, the erased ones and those in «Papelera» included.
         """
         rows = self._owner_file.rows(
-            "SELECT c.id, c.sequence, m.size_bytes, m.file_state FROM card_medium AS c"
-            " JOIN media AS m ON m.id = c.id"
+            "SELECT c.id, c.sequence, m.size_bytes, m.file_state, c.duration"
+            " FROM card_medium AS c JOIN media AS m ON m.id = c.id"
             " WHERE c.sequence IN (SELECT value FROM json_each(?))",
             (identifier_list(sequences),),
         )
@@ -4002,8 +4002,11 @@ class MediaView(ReadOnlyView):
                 sequence=SequenceId(UUID(str(sequence))),
                 size_bytes=int(str(size)),
                 state=FileState(str(state)),
+                duration=None
+                if duration is None
+                else dt.timedelta(microseconds=int(str(duration))),
             )
-            for medium, sequence, size, state in rows
+            for medium, sequence, size, state, duration in rows
         ]
 
     def media_order(self, sequence: SequenceId) -> tuple[MediaId, ...]:

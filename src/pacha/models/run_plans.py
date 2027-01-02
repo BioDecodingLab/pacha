@@ -11,6 +11,7 @@ from collections.abc import Sequence
 
 from pacha.models.errors import NothingLeftToClassify
 from pacha.models.ports import StoreRoom
+from pacha.models.read_frames import planned_reads
 from pacha.models.report_rules import ResultKey, counting_results, parts_needed
 from pacha.models.run_ports import PlanSettings, PlanViews, RunScopes, ScopedSequences
 from pacha.models.run_reads import RunReads
@@ -154,7 +155,8 @@ class RunPlans:
         if not usable:
             return None
         # The worker runs one detector over its own sequences and those of the classifiers, which
-        # read its boxes, so those media take time (UR4 of the design page).
+        # read its boxes, so those media take time (UR4 of the design page). A clip takes the time
+        # of its read frames, while it still counts as one medium to classify (UC-33 main.2).
         detector = run_detector((use.model, use.role) for use in given if use.detector)
         detected = {
             sequence
@@ -162,7 +164,11 @@ class RunPlans:
             if use.model == detector or not use.detector
             for sequence in use.sequences
         }
-        timed = sum(1 for found in usable if found.sequence in detected)
+        timed = sum(
+            planned_reads(found.length, settings.frame_stride)
+            for found in usable
+            if found.sequence in detected
+        )
         return PlannedRun(
             models=tuple(PlannedModel(model=use.model, role=use.role) for use in given),
             # A card and a deployment of one scope may name a sequence twice.

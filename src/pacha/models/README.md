@@ -32,6 +32,8 @@ each run in the list of background work, `waiting_sequences.py` reads the
 sequences that wait for a run and their media, `stored_runs.py` saves the
 records of runs and reads back the latest one of each, and `run_journal.py`
 keeps the results of each run at work for a retry after a power cut.
+`read_frames.py` holds the rule that says which frames of a clip a run reads,
+which the worker and the plan of a run share.
 `owed_work.py` serves the runs, the filled boxes and the reference photos: it
 keeps a refused write from repeating a job or a signed record, and a missing
 model or worker from repeating a line of the log.

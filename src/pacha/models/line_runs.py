@@ -259,8 +259,9 @@ class LineRun:
     def take_in(self, result: Detected | MediumUnread) -> None:
         """Count one finished medium, and keep its boxes and the classifiers' guesses on them.
 
-        Each classifier ranks every category of a box, and the most probable one is its guess
-        for that box, since PACHA applies no threshold (D-130).
+        Each classifier ranks the categories of a box, and the most probable one is its guess
+        for that box, since PACHA applies no threshold (D-130). A clip counts as read, while
+        its boxes stay out of the proposals.
 
         Args:
             result: The worker's result; one that names no medium of the run changes nothing.
@@ -280,6 +281,10 @@ class LineRun:
         self.read.add(medium.sequence)
         for found in result.boxes:
             proposed = _proposed(medium, found)
+            # The task A-CLIP-TRACKS lets a clip's boxes in: the rule that joins boxes into
+            # tracks still expects one box of an animal on each medium (D-1114).
+            if proposed.instant is not None:
+                continue
             self.boxes[medium.sequence, found.category].append(proposed)
             for ranking in found.rankings:
                 best = ranking.categories[0]
@@ -642,4 +647,4 @@ def _classified(run: LineRun, now: dt.datetime) -> list[ProposalBody]:
 
 
 def _proposed(medium: LineMedium, found: DetectedBox) -> ProposedBox:
-    return ProposedBox(medium=medium.id, box=found.box, score=found.score)
+    return ProposedBox(medium=medium.id, box=found.box, score=found.score, instant=found.instant)

@@ -241,6 +241,12 @@ def test_settings_refuse_a_lowest_score_outside_the_range_of_scores(score: float
         RunSettings(input_size=640, lowest_score=score)
 
 
+@pytest.mark.parametrize("stride", [0, -5])
+def test_settings_refuse_a_stride_of_less_than_one_frame(stride: int) -> None:
+    with pytest.raises(ValueError, match="at least one frame"):
+        RunSettings(input_size=640, frame_stride=stride)
+
+
 @pytest.mark.parametrize("score", [0.0, 1.0])
 def test_settings_take_a_lowest_score_at_either_end_of_the_range(score: float) -> None:
     assert RunSettings(input_size=1, lowest_score=score).lowest_score == score

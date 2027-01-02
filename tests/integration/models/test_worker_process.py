@@ -5,6 +5,7 @@ runs the tiny detector that tests/support/detectors.py writes into the test's fo
 photos (C23 of D-1066).
 """
 
+import datetime as dt
 import subprocess
 import sys
 import threading
@@ -36,6 +37,7 @@ from pacha.shared_kernel.identifiers import InferenceRunId, ObservationFieldId
 from pacha_worker import TELEMETRY_SWITCH
 from tests.support.classifiers import tiny_classifier
 from tests.support.detectors import TINY_INPUT, tiny_detector, uniform_photo
+from tests.support.grey_clips import grey_clip
 from tests.support.worker import WorkerResults
 
 # A worker on a busy node may take some seconds to start, so each wait allows a minute.
@@ -90,6 +92,29 @@ def test_the_worker_runs_the_tiny_detector_on_three_invented_photos_then_stops(
     assert scores[1] == pytest.approx([0.9 * grey, 0.5 * grey, 0.3 * grey], rel=1e-5)
     assert scores[2] == []
     assert worker.wait_until_stopped(_WAIT)
+
+
+def test_the_worker_gives_one_result_for_each_photo_and_clip_and_instants_to_the_clips_boxes(
+    tmp_path: Path, worker: WorkerProcess, results: WorkerResults
+) -> None:
+    weights = tiny_detector(tmp_path / "tiny.onnx")
+    first, last = (uniform_photo(tmp_path / f"grey-{grey}.png", grey) for grey in (255, 128))
+    clip = grey_clip(tmp_path / "clip.mp4", 25, step=5, first=80)
+    # Five frames of a clip of 10 a second make a step of half a second.
+    sheet = _sheet(JobKind.INFERENCE, str(_RUN), [weights], [first, clip, last])
+
+    worker.submit(sheet.with_frame_stride(5))
+    results.wait_for_ends(1)
+
+    *detected, ended = results.messages
+    instants = {
+        message.medium: {box.instant for box in message.boxes}
+        for message in detected
+        if isinstance(message, Detected)
+    }
+    half = dt.timedelta(milliseconds=500)
+    assert instants == {first: {None}, clip: {half * number for number in range(6)}, last: {None}}
+    assert (len(detected), ended) == (3, _finished(str(_RUN)))
 
 
 def test_the_worker_names_the_detectors_boxes_with_a_classifier(

@@ -215,6 +215,25 @@ def test_the_plan_lists_each_medium_that_no_run_reads_as_left_out_and_gives_size
     ]
 
 
+def test_the_plan_lists_a_clip_with_the_length_that_media_keeps(files: _Files) -> None:
+    sequence = SequenceId(_id(1))
+    clip = MediaId(_id(2))
+    files.arranged.arrange(
+        Module.MEDIA,
+        "media",
+        {"id": clip, "size_bytes": 40_000_000, "file_state": FileState.AVAILABLE},
+    )
+    files.arranged.arrange(
+        Module.MEDIA,
+        "card_medium",
+        {"id": clip, "sequence": sequence, "duration": 15_000_000},
+    )
+
+    found = files.plan_views().media_of([sequence])
+
+    assert found == [ScopeMedium(clip, sequence, 40.0, length=dt.timedelta(seconds=15))]
+
+
 def test_the_estimate_scales_the_measured_speed_of_the_detector_to_the_media(
     files: _Files,
 ) -> None:
