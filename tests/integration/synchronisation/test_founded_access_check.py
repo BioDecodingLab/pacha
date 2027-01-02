@@ -64,7 +64,6 @@ from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     FoundedExchange,
     NoExtraKeys,
-    ThisComputersWaiting,
     this_computer,
 )
 from pacha.synchronisation.exchange_store import (
@@ -94,6 +93,7 @@ from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
+from pacha.synchronisation.waiting_records import ThisComputersWaiting
 from tests.support.clock import START
 from tests.support.exchange_world import FakeStampChecker, RecordingWork, World, world_in
 from tests.support.folder_access import LINK

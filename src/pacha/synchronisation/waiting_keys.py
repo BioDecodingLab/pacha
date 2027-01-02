@@ -7,7 +7,8 @@ reactions, which hear only of applied records, cannot tell the coordinators yet.
 coordinator's computer therefore finds the registration among its own waiting files and tells its
 own person. The notice travels through the port ``StoreNotices`` to the Desktop shell, whose code
 alone writes the shell's file (D-1057, D-1059). The notice trusts no key, since the countersigning
-check alone decides whose key it is (UC-10 E15).
+check alone decides whose key it is (UC-10 E15). ``RefusedKeyNotices`` tells of the keys that this
+check refused.
 
 A person's first key on a network drive waits longer. The drive names nobody who writes to it, so
 a coordinator confirms the sign-up in «Personas» before her computer countersigns the key (UC-44
@@ -16,24 +17,32 @@ E2.4, D-1003). The ``Person`` record of the sign-up lies in the file that waits,
 """
 
 import json
-from collections.abc import Sequence
+import logging
+from collections.abc import Container, Mapping, Sequence
+from typing import Final
 
 from pacha.shared_kernel.bus import WaitingRecord
 from pacha.shared_kernel.enumerations import NoticeKind, Role, StorageKind
 from pacha.shared_kernel.files import OwnFile
-from pacha.shared_kernel.identifiers import PersonId
+from pacha.shared_kernel.identifiers import ComputerKeyId, PersonId, StorageAccountId
 from pacha.shared_kernel.services import RecordOutbox, TrustedClock
 from pacha.synchronisation.client_rows import ClientRows
+from pacha.synchronisation.exchange_parts import FolderSharing
 from pacha.synchronisation.key_trust import (
+    KeyTrust,
     WaitingRegistration,
     refused,
+    waiting_keys,
     waiting_person_records,
     waiting_registrations,
     waiting_sign_ups,
 )
-from pacha.synchronisation.ports import StampChecker
+from pacha.synchronisation.ports import CloudStoreError, FileCopy, StampChecker
 from pacha.synchronisation.room_ports import StoreNotices
 from pacha.synchronisation.store import MembershipRows
+from pacha.synchronisation.store_silence import is_silence
+
+_LOG: Final = logging.getLogger(__name__)
 
 
 class WaitingKeyNotices:
@@ -56,7 +65,7 @@ class WaitingKeyNotices:
         self._clock = clock
         self._notices = notices
 
-    def tell(self, member: PersonId) -> None:
+    def tell(self, member: PersonId, refused_here: Container[ComputerKeyId] = ()) -> None:
         """Hand the shell every new key that waits, at the end of each exchange.
 
         Each exchange hands the notice again while the key waits, and the shell lists nothing new
@@ -65,6 +74,8 @@ class WaitingKeyNotices:
         Args:
             member: The person of this computer. Only a coordinator in force hears, and never of
                 a computer that she added herself.
+            refused_here: The keys that this computer refused and whose refusal has not arrived
+                yet. ``RefusedKeyNotices`` tells of them, and nobody added those computers.
         """
         roles = MembershipRows(self._own.connection).roles_in_force(member, self._clock.now())
         # The Rust check runs over every file that waits with a registration of its key, so an
@@ -76,8 +87,95 @@ class WaitingKeyNotices:
                 continue
             # A coordinator's computer already answered a refused key, whose files keep waiting
             # here for good (UC-10 E15).
-            if not refused(self._own, key):
+            if key not in refused_here and not refused(self._own, key):
                 self._notices.tell(member, NoticeKind.COMPUTER_ADDED, _text(waiting), key)
+
+
+class RefusedKeyNotices:
+    """Hands the shell a notice of each computer key that a coordinator's computer refused.
+
+    Every coordinator hears whose record the registration names, which key it registered and which
+    account wrote it (UC-44 E15.1). The account is a member's contact, and no record may hold one,
+    so each coordinator's computer reads it in the storage itself (D-770). The person of a refused
+    computer hears that a coordinator must check that computer (UC-44 E15.3).
+    """
+
+    def __init__(
+        self,
+        own: OwnFile,
+        *,
+        this_key: ComputerKeyId,
+        storage: FolderSharing,
+        clock: TrustedClock,
+        notices: StoreNotices,
+    ) -> None:
+        """Set the notices over the module's file, the storage and the shell's list.
+
+        Args:
+            own: The module's own file, which holds the refusals and the refused files.
+            this_key: This computer's key.
+            storage: The storage, which names the account that wrote each file.
+            clock: The trusted clock, which dates the roles in force (D-371).
+            notices: The Desktop shell's notices.
+        """
+        self._own = own
+        self._this_key = this_key
+        self._storage = storage
+        self._clock = clock
+        self._notices = notices
+
+    def tell(self, member: PersonId, refused_here: Mapping[ComputerKeyId, PersonId]) -> None:
+        """Hand the shell each refusal that this computer's person has not heard of.
+
+        Args:
+            member: The person of this computer.
+            refused_here: The person whom each registration named that this computer refused and
+                whose refusal has not arrived yet, by the key.
+        """
+        refusals = {**KeyTrust.read(self._own).refused, **refused_here}
+        if self._this_key in refusals:
+            self._list(member, self._this_key, this_computer=True)
+        roles = MembershipRows(self._own.connection).roles_in_force(member, self._clock.now())
+        if Role.COORDINATOR not in roles:
+            return
+        kind = NoticeKind.KEY_REGISTRATION_REFUSED
+        # The refused files stay in the store for good, so only a new refusal costs the Rust check
+        # of the waiting files and a request to the storage.
+        news = [key for key in refusals if not self._notices.lists(member, kind, key)]
+        waiting = waiting_keys(self._own) if news else {}
+        for key in news:
+            copies = waiting[key].copies if key in waiting else ()
+            try:
+                account = self._account_behind(copies)
+            except CloudStoreError as error:
+                # The next exchange asks again, since a notice never changes once it is listed.
+                _LOG.warning("the refusal of key %s stays untold: %s", key, type(error).__name__)
+                # rclone may try a silent storage for minutes at each question while the window
+                # waits, so the refusals left wait too (UC-10 V1.2, D-379).
+                if is_silence(error):
+                    break
+                continue
+            named = {} if account is None else {"account": str(account)}
+            self._list(member, key, person=str(refusals[key]), **named)
+
+    def _account_behind(self, copies: Sequence[FileCopy]) -> StorageAccountId | None:
+        """Give the first account that the storage names for a copy of the refused file."""
+        for copy in copies:
+            account = self._storage.account_that_wrote(copy)
+            if account is not None:
+                return account
+        return None
+
+    def _list(self, member: PersonId, key: ComputerKeyId, **named: str | bool) -> None:
+        # A person knows no fingerprint by heart, but its first characters tell one computer from
+        # another on every screen, so the notice names the computer by its key.
+        text = json.dumps(
+            {"computer_key": key, **named},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        self._notices.tell(member, NoticeKind.KEY_REGISTRATION_REFUSED, text, key)
 
 
 class SignUpsToConfirm:

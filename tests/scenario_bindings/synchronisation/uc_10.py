@@ -16,8 +16,9 @@ The steps of E20 and E24 that tell the coordinators about what the check of the 
 uc_10_store, and the steps of E10, the access check, run in uc_10_access; both read the alerts
 through the shell's ``list_notices``. The steps of V4 and E25, which pack and receive the weekly
 bundles, run in uc_10_bundles, and those of V2, a new laptop's first exchange, in uc_10_first. The
-steps of E19, a laptop's clock set back, run in uc_10_clock.
-The steps of V8 and the last ones of E17 run in uc_10_blanking.
+steps of E19, a laptop's clock set back, run in uc_10_clock. The steps of V8 and the last ones of
+E17 run in uc_10_blanking, and those of V6 and E15, which answer new computer keys, in
+uc_10_new_keys.
 
 V7 reports pending before its first step. Its step «Greta instead sends 3 other photos to
 «Papelera» as old media that nobody needs» names get_file_state_warning, which task P-FILES-R
@@ -36,6 +37,7 @@ import pytest
 
 from pacha.shared_kernel.enumerations import (
     NoticeKind,
+    StorageKind,
     SynchronisationScope,
     SynchronisationTrigger,
 )
@@ -53,6 +55,7 @@ from tests.scenario_bindings.synchronisation import (
     uc_10_erasure,
     uc_10_failures,
     uc_10_first,
+    uc_10_new_keys,
     uc_10_refusals,
     uc_10_status,
     uc_10_store,
@@ -71,6 +74,7 @@ from tests.scenario_bindings.synchronisation.uc_10_coordinators import COORDINAT
 from tests.scenario_bindings.synchronisation.uc_10_erasure import ERASURE_FLOWS, ErasureEpisode
 from tests.scenario_bindings.synchronisation.uc_10_failures import FAILURE_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_first import FIRST_FLOWS, FirstEpisode
+from tests.scenario_bindings.synchronisation.uc_10_new_keys import NEW_KEY_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_refusals import REFUSAL_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_status import STATUS_FLOWS
 from tests.scenario_bindings.synchronisation.uc_10_store import STORE_FLOWS, StoreEpisode
@@ -87,6 +91,7 @@ from tests.support.exchange_world import (
     World,
     world_in,
 )
+from tests.support.named_writers import KeyOffice, key_office
 from tests.support.store_room import KeptNotices, make_coordinator
 from tests.support.synchronisation import (
     FakeClockErrors,
@@ -100,6 +105,7 @@ if TYPE_CHECKING:
     from pacha.shared_kernel.records import Record
     from tests.support.catalog_calls import Api, SpyingCalls
     from tests.support.desktop_shell import ShellSetup
+    from tests.support.named_writers import NamedWriters
     from tests.support.storage_console import ConsoleScript
     from tests.support.store_room import FakeRoom
 
@@ -117,6 +123,7 @@ _FLOWS: Final = (
     | BLANKING_FLOWS
     | CLOCK_FLOWS
     | COORDINATOR_FLOWS
+    | NEW_KEY_FLOWS
     | FAILURE_FLOWS
     | FIRST_FLOWS
 )
@@ -127,14 +134,6 @@ _RIDGE_TIME: Final = dt.datetime(2030, 1, 7, 10, 20, 7, tzinfo=dt.UTC)
 # built the key commands, and each scenario still has a step that needs another part, so it
 # reports pending with that part's name (D-1114).
 _FLOWS_WAITING: Final = {
-    "V6": (
-        "the storage adapter naming the account that wrote a file, which the countersigning check "
-        "reads"
-    ),
-    "E15": (
-        "task S3-FILES, which tells the coordinators about a rejected file, and the storage "
-        "adapter naming the account that wrote a key registration"
-    ),
     "E4": (
         "the notice that tells the authors and the coordinators of an expert's correction, which "
         "no handler of the Desktop shell raises; FieldReopened is listed only for an exclusion "
@@ -214,6 +213,8 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         self.sent_paths: tuple[str, ...] = ()
         self.originals: dict[str, bytes] = {}
         self.shell: ShellSetup
+        self.key_writers: NamedWriters
+        self.key_office: KeyOffice
         self.clock: ClockEpisode
         self.room: FakeRoom
         self.backup: Path
@@ -236,6 +237,22 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
             *names: The names of its computers.
         """
         self._episode(start, *names, store=ReadingStore())
+
+    def open_key_office(self, storage: StorageKind) -> KeyOffice:
+        """Open an episode in which a coordinator's computer answers new keys.
+
+        Args:
+            storage: The storage that holds the organisation's folder.
+
+        Returns:
+            The office of Greta, who coordinates, and Mía, who annotates.
+        """
+        self._episodes += 1
+        folder = self._folder / f"episode-{self._episodes}"
+        self.key_office = self.keep_open(key_office(folder, storage))
+        self.world = self.key_office.world
+        self.computers = {"greta": self.key_office.greta, "mia": self.key_office.mia}
+        return self.key_office
 
     def folder_for(self, name: str) -> Path:
         """Make a folder of the scenario for a computer that a step sets up before its episode.
@@ -555,6 +572,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_status.GIVEN,
         **uc_10_refusals.GIVEN,
         **uc_10_coordinators.GIVEN,
+        **uc_10_new_keys.GIVEN,
         **uc_10_failures.GIVEN,
         **uc_10_first.GIVEN,
         **uc_10_tamper.GIVEN,
@@ -583,6 +601,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_status.WHEN,
         **uc_10_refusals.WHEN,
         **uc_10_coordinators.WHEN,
+        **uc_10_new_keys.WHEN,
         **uc_10_failures.WHEN,
         **uc_10_first.WHEN,
         **uc_10_tamper.WHEN,
@@ -623,6 +642,7 @@ class Uc10World:  # pylint: disable=too-many-instance-attributes  # One scenario
         **uc_10_status.THEN,
         **uc_10_refusals.THEN,
         **uc_10_coordinators.THEN,
+        **uc_10_new_keys.THEN,
         **uc_10_failures.THEN,
         **uc_10_first.THEN,
         **uc_10_tamper.THEN,

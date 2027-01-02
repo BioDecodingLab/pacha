@@ -31,10 +31,8 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     CELIA_ACCOUNT,
     INVITEES,
     ROOT,
-    WRITER,
     SignUpWorld,
     Steps,
-    wait,
 )
 from tests.support.folder_access import account
 
@@ -120,9 +118,9 @@ def _the_copies_under_the_lock(world: SignUpWorld, found: re.Match[str]) -> None
     r"Celia's computer checks that Eva's Google account wrote her key registration, and stamps it",
 )
 def _celia_stamps_evas_key(world: SignUpWorld, found: re.Match[str]) -> None:
+    del found
     (stamp,) = world.stamps_of("Eva")
     assert stamp.author == world.people[CELIA]
-    wait(found, WRITER)
 
 
 @COORDINATOR.step(

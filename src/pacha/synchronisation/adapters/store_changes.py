@@ -56,6 +56,7 @@ from pacha.synchronisation.ports import (
     ListedItem,
     ListingMark,
     ListingMarkRefusedError,
+    StorageTellsNothingError,
     StoreChanges,
     StoredFileMissingError,
     StoreItemId,
@@ -664,6 +665,50 @@ def identified_items(
     )
 
 
+def stored_item(control: RcloneCalls, remote: str, path: str) -> StoreItemId | None:
+    """Give rclone's identifier of what lies at a path, from rclone's «operations/stat».
+
+    Args:
+        control: The running rclone's remote control.
+        remote: rclone's name of the store's root.
+        path: The path of the file or folder from the store's root.
+
+    Returns:
+        The identifier as rclone writes it, which ``drive_and_item`` splits; None when nothing
+        lies at the path.
+
+    Raises:
+        StorageTellsNothingError: When rclone answers in a form that PACHA does not read, or gives
+            no identifier.
+        CloudStoreError: When rclone or the storage does not answer.
+    """
+    try:
+        found = TimedStat.model_validate(
+            control.call("operations/stat", {"fs": remote, "remote": path})
+        ).item
+    except StoredFileMissingError:
+        return None
+    except ValidationError as error:
+        message = f"rclone gave {path} in a form PACHA does not read: {error}"
+        raise StorageTellsNothingError(message) from error
+    return None if found is None else _rclone_identifier(found)
+
+
+def drive_and_item(identifier: StoreItemId) -> tuple[str, StoreItemId]:
+    """Split rclone's identifier of an item into its drive and the storage's own identifier.
+
+    For example, «b!9x#01J7» of OneDrive gives «b!9x» and «01J7».
+
+    Args:
+        identifier: The identifier as rclone writes it.
+
+    Returns:
+        The drive, empty where rclone names none, as on Google Drive; then the identifier.
+    """
+    drive, _, item = identifier.rpartition(_DRIVE_OF_ITEM)
+    return drive, StoreItemId(item)
+
+
 def folder_identifier(
     control: RcloneCalls, remote: str, folder: str, root: StoreItemId | None = None
 ) -> StoreItemId | None:
@@ -684,23 +729,19 @@ def folder_identifier(
     """
     if not folder and root is not None:
         return root
-    try:
-        stat = TimedStat.model_validate(
-            control.call("operations/stat", {"fs": remote, "remote": folder})
-        )
-    except StoredFileMissingError:
-        return None
-    except ValidationError as error:
-        message = f"rclone gave {folder} in a form PACHA does not read: {error}"
-        raise CloudStoreError(message) from error
-    return None if stat.item is None else _identifier(stat.item)
+    found = stored_item(control, remote, folder)
+    return None if found is None else drive_and_item(found)[1]
 
 
 def _identifier(item: TimedItem) -> StoreItemId:
+    return drive_and_item(_rclone_identifier(item))[1]
+
+
+def _rclone_identifier(item: TimedItem) -> StoreItemId:
     if item.item_id is None:
         message = f"rclone gave {item.path!r} no identifier, which a web storage keeps"
-        raise CloudStoreError(message)
-    return StoreItemId(item.item_id.rpartition(_DRIVE_OF_ITEM)[2])
+        raise StorageTellsNothingError(message)
+    return StoreItemId(item.item_id)
 
 
 def api_reply_of(answer: requests.Response) -> ApiReply:

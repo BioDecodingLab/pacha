@@ -31,7 +31,6 @@ from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     FolderList,
     FoundedExchange,
-    ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
 from pacha.synchronisation.folder_paths import WholeFolder
@@ -42,6 +41,7 @@ from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from pacha.synchronisation.waiting_keys import SignUpsToConfirm
+from pacha.synchronisation.waiting_records import ThisComputersWaiting
 from tests.support.clock import FakeClock
 from tests.support.exchange_world import (
     SHARED,

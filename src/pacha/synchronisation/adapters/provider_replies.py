@@ -2,8 +2,8 @@
 
 ``store_changes`` reads the lists of changes, ``web_storages`` the account, its drives and a
 folder's sharing setting, ``shared_folders`` the folders that others share with the account,
-``client_check`` what Google and Microsoft answer about a client, and ``web_accesses`` who can open
-a folder.
+``client_check`` what Google and Microsoft answer about a client, ``web_accesses`` who can open a
+folder, and ``file_writers`` the account that wrote a file.
 
 Pydantic checks each answer at the boundary in strict mode (D-1047), so an answer in a form that
 PACHA does not read fails there instead of inside PACHA's rules. Each form names only the
@@ -242,6 +242,19 @@ class DrivePerson(BaseModel):
         return self.permission or self.email
 
 
+class DriveWrittenFile(BaseModel):
+    """A file of Drive's «files.get»: its MD5 and the person who last changed it.
+
+    A Google document has no MD5, and Drive leaves the person out when no signed-in user changed
+    the file.
+    """
+
+    model_config = _PRIVATE
+
+    md5: str = Field(default="", alias="md5Checksum")
+    writer: DrivePerson | None = Field(default=None, alias="lastModifyingUser")
+
+
 class DriveSharedFolder(BaseModel):
     """A folder of Drive's «files» that another person shares with the account."""
 
@@ -268,12 +281,13 @@ class GraphIdentity(BaseModel):
 
     model_config = _PRIVATE
 
+    identifier: str | None = Field(default=None, alias="id", min_length=1)
     name: str | None = Field(default=None, alias="displayName")
     email: str | None = None
 
 
 class GraphIdentities(BaseModel):
-    """The parties of one act of Graph, of which PACHA shows the person."""
+    """The parties of one act of Graph, of which PACHA reads the person."""
 
     model_config = _PRIVATE
 
@@ -481,6 +495,7 @@ class GraphAccount(BaseModel):
 
     model_config = _PRIVATE
 
+    identifier: str | None = Field(default=None, alias="id")
     email: str | None = None
     login: str | None = Field(default=None, alias="loginName")
 
@@ -593,3 +608,38 @@ class GraphPermissionsPage(BaseModel):
 
     permissions: list[GraphPermission] = Field(default_factory=list, alias="value")
     next_link: str | None = Field(default=None, alias="@odata.nextLink")
+
+
+class GraphHashes(BaseModel):
+    """The hashes that Graph gives of a file; OneDrive gives the QuickXorHash of each one."""
+
+    model_config = _PRIVATE
+
+    quick_xor: str = Field(default="", alias="quickXorHash")
+
+
+class GraphFile(BaseModel):
+    """Graph's facet of a file."""
+
+    model_config = _PRIVATE
+
+    hashes: GraphHashes = GraphHashes()
+
+
+class GraphWrittenItem(BaseModel):
+    """A file of Graph with its hash, in Base64, and the person who last changed it."""
+
+    model_config = _PRIVATE
+
+    modified_by: GraphIdentities | None = Field(default=None, alias="lastModifiedBy")
+    file: GraphFile = GraphFile()
+
+    @property
+    def writer(self) -> GraphIdentity | None:
+        """The person who last changed the file; None when Graph names none, as for a program."""
+        return None if self.modified_by is None else self.modified_by.user
+
+    @property
+    def quick_xor(self) -> str:
+        """The file's QuickXorHash in Base64; empty when Graph gives none."""
+        return self.file.hashes.quick_xor

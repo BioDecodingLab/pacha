@@ -15,8 +15,9 @@ from pacha.shared_kernel.dtos import OrganisationFound
 from pacha.shared_kernel.enumerations import FolderKind
 from pacha.synchronisation.access_check import AccessAlert, AccessCheck
 from pacha.synchronisation.domain import COORDINATORS_FOLDER, SHARED_FOLDER
-from pacha.synchronisation.exchange_sources import FolderList, ThisComputersWaiting
+from pacha.synchronisation.exchange_sources import FolderList
 from pacha.synchronisation.records import RecordMaker
+from pacha.synchronisation.waiting_records import ThisComputersWaiting
 from tests.scenario_bindings.synchronisation.uc_44_world import (
     CELIA,
     COMMITMENT,

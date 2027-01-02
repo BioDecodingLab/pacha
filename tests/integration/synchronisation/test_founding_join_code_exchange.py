@@ -51,7 +51,6 @@ from pacha.synchronisation.exchange_sources import (
     FolderList,
     FoundedExchange,
     NoExtraKeys,
-    ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory, FileState
 from pacha.synchronisation.file_parts import last_line_of, lines_of, record_lines_of
@@ -60,6 +59,7 @@ from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
+from pacha.synchronisation.waiting_records import ThisComputersWaiting
 from tests.support.exchange_world import (
     SHARED,
     Computer,

@@ -48,6 +48,7 @@ from pacha.synchronisation.adapters.store_changes import (
     RequestsApi,
     api_reply_of,
     folder_identifier,
+    stored_item,
 )
 from pacha.synchronisation.adapters.web_roots import WebRoot, web_root_of
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES, SignedInRemote, WebStorage
@@ -56,6 +57,7 @@ from pacha.synchronisation.ports import (
     ClientNotRecognisedError,
     CloudStoreError,
     CloudStoreUnreachableError,
+    FileCopy,
     ListingOccasion,
     ProgramInterfaceNotSwitchedOnError,
     SharingLock,
@@ -344,6 +346,31 @@ class WebAccounts:
             listed = web.shared_folders(api, remote)
             looks_left -= 1
         return listed
+
+    def account_that_wrote(self, file: FileCopy) -> StorageAccountId | None:
+        """Ask the storage that holds a file which account last wrote these bytes of it.
+
+        Args:
+            file: The file as this computer received it.
+
+        Returns:
+            The account; None when the storage names none, holds other bytes now or holds no such
+            file any more.
+
+        Raises:
+            CloudStoreError: When no rclone runs, no web storage holds the path, or the storage
+                does not answer.
+        """
+        control = self._running()
+        held = web_root_of(file.path, self._outside.storages)
+        if held is None:
+            message = f"no signed-in web storage holds {file.path!r}"
+            raise CloudStoreError(message)
+        item = stored_item(control, held.root.remote, held.root.inside(file.path))
+        if item is None:
+            return None
+        api = self._outside.api(control, held.account_remote)
+        return held.web.writer_of(api, item, file.content)
 
     def access_reach(self, storage: StorageKind) -> AccessReach:
         """Give the storage's words for the access, and what the last sign-in to it met.

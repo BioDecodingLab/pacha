@@ -68,6 +68,14 @@ class StoredFileMissingError(CloudStoreError):
     """The cloud store holds no file at the path given."""
 
 
+class StorageTellsNothingError(CloudStoreError):
+    """The storage answered without telling what PACHA asked, so another question may fare better.
+
+    Drive and Graph answer so for a file that they do not describe. Such an answer is no silence
+    (``is_silence``).
+    """
+
+
 class CloudStoreRefusedError(CloudStoreError):
     """The cloud store refuses this computer, so its answers wait in the outbox.
 
@@ -165,6 +173,19 @@ class FolderAccess:
     owner: bool = False
     granted_by: StorageAccountId | None = None
     granted_at: dt.datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FileCopy:
+    """A file of the organisation's folder as this computer received it.
+
+    Attributes:
+        path: The file's path from the store's root.
+        content: The bytes that this computer holds.
+    """
+
+    path: str
+    content: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -1101,6 +1122,24 @@ class StorageProviderPort(Protocol):
 
         Returns:
             Every access that the storage reports for the folder.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
+        """
+
+    def account_that_wrote(self, file: FileCopy) -> StorageAccountId | None:
+        """Read which account last wrote a file, from the storage, read-only.
+
+        Steps that call it: synchronise, the check of each new computer key (UC-10 V6.1, UC-44
+        main.4). The design draws no message for the check.
+
+        Args:
+            file: The file as this computer received it. The account counts for these bytes alone,
+                since anyone who writes in the folder may have replaced them since (D-954).
+
+        Returns:
+            The account. None on a network drive, which has no accounts; also when the storage
+            names no account, holds other bytes now or holds no such file any more.
 
         Raises:
             CloudStoreError: When the storage did not answer.

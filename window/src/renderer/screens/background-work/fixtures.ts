@@ -384,7 +384,23 @@ export const FORGED_FILE = aKindNotice('403', 'RecordFileRejected', {
   path: 'records/4.jsonl',
   reason: 'the signature of the file does not check',
 });
-export const REFUSED_KEY = aKindNotice('404', 'KeyRegistrationRefused', null);
+export const REFUSED_KEY = aKindNotice('404', 'KeyRegistrationRefused', {
+  account: 'bruno.salas@example.org',
+  computer_key: KEY,
+  person: TANIA,
+});
+
+/** UC-44 E15.1: a refused key whose writer the storage does not name. */
+export const REFUSED_KEY_WITHOUT_ACCOUNT = aKindNotice('407', 'KeyRegistrationRefused', {
+  computer_key: KEY,
+  person: TANIA,
+});
+
+/** UC-44 E15.3: what the person of the refused computer reads there. */
+export const THIS_COMPUTER_REFUSED = aKindNotice('408', 'KeyRegistrationRefused', {
+  computer_key: KEY,
+  this_computer: true,
+});
 
 /** UC-10 E27: the items left in the organisation's shared drive. */
 export const ITEMS = aKindNotice('405', 'ItemsRemaining', '100000');

@@ -26,7 +26,9 @@ import {
   nth,
   REFUSED_ACTS,
   REFUSED_KEY,
+  REFUSED_KEY_WITHOUT_ACCOUNT,
   SILENCE,
+  THIS_COMPUTER_REFUSED,
 } from './fixtures.ts';
 import { NoticesScreen } from './NoticesScreen.tsx';
 
@@ -120,6 +122,25 @@ export const NewKey: Story = {
   play: async () => {
     const dialog = within(await within(document.body).findByRole('dialog'));
     await expect(await dialog.findByText(/La computadora de Bruno Salas/u)).toBeVisible();
+  },
+};
+
+/** UC-44 E15.1: a refused registration whose writer the storage does not name. */
+export const RefusedKeyWithoutAccount: Story = {
+  args: { notices: [REFUSED_KEY_WITHOUT_ACCOUNT] },
+  play: async () => {
+    const dialog = within(await within(document.body).findByRole('dialog'));
+    await expect(await dialog.findByText(/no dice qué cuenta lo escribió/u)).toBeVisible();
+  },
+};
+
+/** UC-44 E15.3: an annotator reads that the coordinators must check her computer. */
+export const ThisComputerRefused: Story = {
+  args: { notices: [THIS_COMPUTER_REFUSED], annotator: true },
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByText(/Esta computadora no fue aceptada/u),
+    ).toBeVisible();
   },
 };
 

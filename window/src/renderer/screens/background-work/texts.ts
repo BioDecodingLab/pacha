@@ -630,11 +630,30 @@ export function newKeyText(name: string, when: string | null): NoticeText {
   };
 }
 
-/** The notice of a key registration that a coordinator's computer refused (UC-10 E15.2). */
-export const KEY_REFUSED: NoticeText = {
-  title: 'Registro de llave rechazado',
-  detail:
-    'Una computadora de la coordinación no firmó el registro de una llave, porque lo escribió una cuenta ajena o porque no prueba la contraseña de PACHA de la persona. Ninguna computadora confía en esa llave.',
+/**
+ * Words the notice of a refused computer key for a coordinator (UC-44 E15.1).
+ *
+ * @param name - Whose record the registration names.
+ * @param key - The first characters of the key, which name the computer on every screen.
+ * @param account - The storage account that wrote the registration, or null when the storage
+ *   names none.
+ * @returns The title and the detail.
+ */
+export function keyRefusedText(name: string, key: string, account: string | null): NoticeText {
+  const registration = `escribió el registro de una llave (${key}…) bajo el registro de ${name}.`;
+  return {
+    title: 'Registro de llave rechazado',
+    detail:
+      account === null
+        ? `Alguien ${registration} La nube no dice qué cuenta lo escribió. La coordinación no lo firmó y ninguna computadora confía en esa llave.`
+        : `La cuenta ${account} ${registration} Esa cuenta no es la de ${name}: la coordinación no lo firmó y ninguna computadora confía en esa llave.`,
+  };
+}
+
+/** Tells the person of a refused computer what to do (UC-44 E15.3). */
+export const THIS_KEY_REFUSED: NoticeText = {
+  title: 'Esta computadora no fue aceptada',
+  detail: 'La coordinación debe revisarla. Llave de esta computadora: rechazada.',
 };
 
 /**

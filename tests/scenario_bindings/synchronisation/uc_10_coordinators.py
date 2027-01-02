@@ -7,10 +7,9 @@ its shared drive. In E28 Greta's computer, the only coordinator's, stays offline
 
 import datetime as dt
 import json
+import uuid
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Final, NoReturn
-
-import pytest
+from typing import TYPE_CHECKING, Final
 
 from pacha.desktop_shell.store_notices import ShellStoreNotices
 from pacha.shared_kernel.enumerations import (
@@ -18,13 +17,27 @@ from pacha.shared_kernel.enumerations import (
     NoticeKind,
     RefusedActReason,
     Role,
+    StorageKind,
     StoreWrites,
     SynchronisationScope,
     SynchronisationTrigger,
 )
-from pacha.shared_kernel.records import Verdict
+from pacha.shared_kernel.records import Verdict, decode_record
 from pacha.synchronisation.act_check import MembershipCheck
+from pacha.synchronisation.exchange_sources import FolderList
 from pacha.synchronisation.exchange_store import FileState
+from pacha.synchronisation.file_parts import record_lines_of, sent_file_of
+from pacha.synchronisation.key_trust import waiting_registrations
+from pacha.synchronisation.ports import CloudStoreUnreachableError
+from pacha.synchronisation.records import (
+    BUNDLE,
+    COMPUTER_KEY_REGISTRATION,
+    ORGANISATION,
+    PERSON,
+    WITNESS_RECORD,
+    BundleBody,
+    read_body,
+)
 from tests.acceptance.steps.scenario import Step
 from tests.scenario_bindings.synchronisation.uc_10_refusals import (
     advance_to,
@@ -34,8 +47,20 @@ from tests.scenario_bindings.synchronisation.uc_10_refusals import (
 from tests.support.clock import START
 from tests.support.clock_episodes import SetClockError
 from tests.support.desktop_shell import shell_in
+from tests.support.exchange_world import ORGANISATION as ORGANISATION_ID
 from tests.support.exchange_world import SHARED, Computer, FixedCoordinators, RoomWatchParts
-from tests.support.membership import found, grant, person_of, revoke, sign_up
+from tests.support.folder_access import LINK
+from tests.support.membership import found, grant, person_of, put, revoke, sign_up
+from tests.support.misplaced_copy import COORDINATORS, KINDS
+from tests.support.named_writers import (
+    NamedWriters,
+    account_of,
+    counted,
+    keep_folder_on,
+    new_person,
+    opens_shared,
+)
+from tests.support.store_changes import NetworkListing
 from tests.support.store_room import ROOMY, FakeRoom, make_coordinator, writes_of
 
 if TYPE_CHECKING:
@@ -51,10 +76,13 @@ _WARNED_AT: Final = 400_000
 _ONLY_RESERVE_LEFT: Final = 499_000
 _STOLEN_ANSWERS: Final = 40
 _KEY_REVOKED: Final = "the key that signed it was revoked before it arrived"
-_COUNTERSIGNING: Final = (
-    "the storage adapter naming the account that wrote a file, which a coordinator's computer "
-    "reads before it countersigns a new key by itself, as flow V6 does"
-)
+_MEMBERS: Final = ("nadia", "iker", "bruno")
+"""The members of E28 beside Greta; Bruno signs in on a second laptop in the second week."""
+_NEW_LAPTOP: Final = "bruno-new-laptop"
+_ANSWERS_THAT_WAIT: Final = 3
+"""The answers that Bruno sends from his new laptop before its key counts."""
+_MOST_ROUNDS: Final = 20
+"""The rounds after which a missing stamp is a fault; the scene of E28 needs about half."""
 
 
 def _at(hour: int, minute: int = 0, day: int = 0) -> dt.datetime:
@@ -223,26 +251,48 @@ def _greta_is_the_only_coordinator(world: "Uc10World", _step: Step) -> bool:
     world.shell = world.keep_open(shell_in(folder))
     notices = ShellStoreNotices(world.shell.own, world.shell.clock)
     coordinators = FixedCoordinators({person_of("greta"): _at(9)})
-    for name in ("greta", "nadia", "iker"):
+    storage = NamedWriters(world.world.cloud)
+    for name in ("greta", *_MEMBERS):
         world.computers[name] = world.world.computer(
             name,
             author=person_of(name),
             reacts=True,
             days=True,
+            countersigned=True,
+            sharing=storage if name == "greta" else None,
+            kinds=KINDS if name == "greta" else None,
+            plan=FolderList((SHARED, COORDINATORS)) if name == "greta" else None,
+            changes=NetworkListing(world.world.store) if name == "greta" else None,
             bundles=name == "greta",
             coordinators=coordinators,
             clock_error=SetClockError() if name == "greta" else None,
             notices=notices,
         )
+        storage.accounts[world.computers[name].key] = account_of(name)
     greta = world.computers["greta"]
+    # Greta's computer checks each new key and each access as in the running core, so it knows
+    # the storage and the contact of every member (UC-10 V6, E10).
+    keep_folder_on(greta.own, StorageKind.GOOGLE_DRIVE)
+    world.key_writers = storage
     found(greta)
+    put(greta, ORGANISATION, {"organisation": str(ORGANISATION_ID), "name": "Ridge Trust"})
+    put(greta, PERSON, new_person(greta.author, "greta"))
     grant(greta, greta.author, Role.COORDINATOR, world.world.clock.now())
     _synchronise(greta)
-    for name in ("nadia", "iker"):
-        sign_up(world.computers[name])
+    for name in _MEMBERS:
+        put(greta, PERSON, new_person(person_of(name), name))
         grant(greta, person_of(name), Role.ANNOTATOR, world.world.clock.now())
+    # Greta's computer knows the members before it reads their contacts, as when she records them.
+    for _ in range(2):
+        _synchronise(greta)
+    for name in ("greta", *_MEMBERS):
+        storage.write_contact_file(person_of(name), account_of(name))
+    for name in _MEMBERS:
+        sign_up(world.computers[name])
         _synchronise(world.computers[name])
-    _synchronise(greta)
+    # The first exchange countersigns the members' keys, and the second reads the answers back.
+    for _ in range(2):
+        _synchronise(greta)
     return True
 
 
@@ -268,6 +318,8 @@ def _greta_works_without_signal(world: "Uc10World", _step: Step) -> bool:
         _synchronise(world.computers[name])
     assert not _silences(world, "nadia"), "a notice after two days comes a day early"
     world.world.advance(24 * 60)
+    # Iker's answer gives the first whole week of her absence a file, so that week needs a bundle.
+    world.computers["iker"].append()
     for name in ("nadia", "iker"):
         _synchronise(world.computers[name])
     return True
@@ -301,12 +353,117 @@ def _it_asks_for_one_computer_online(world: "Uc10World", _step: Step) -> bool:
     return len(_silences(world, "nadia")) == 1
 
 
-def _bruno_signs_in_on_a_new_laptop(_world: "Uc10World", step: Step) -> bool:
-    return _pending(step, _COUNTERSIGNING)
+def _bruno_signs_in_on_a_new_laptop(world: "Uc10World", _step: Step) -> bool:
+    # Greta left on the fifth day and has been away for three, so a week more is the second week.
+    world.world.advance(7 * 24 * 60)
+    laptop = world.world.computer(
+        _NEW_LAPTOP, register=False, author=person_of("bruno"), reacts=True, countersigned=True
+    )
+    world.computers[_NEW_LAPTOP] = laptop
+    world.key_writers.accounts[laptop.key] = account_of("bruno")
+    put(
+        laptop,
+        COMPUTER_KEY_REGISTRATION,
+        {
+            "person": str(laptop.author),
+            "computer": str(uuid.uuid5(uuid.NAMESPACE_URL, laptop.name)),
+            "computer_key": laptop.key,
+            "public_key": laptop.signer.public_key().hex(),
+            "act": "register_computer_key",
+        },
+    )
+    laptop.append(_ANSWERS_THAT_WAIT)
+    for name in (_NEW_LAPTOP, "nadia", "iker"):
+        _synchronise(world.computers[name])
+    return True
 
 
-def _pending(step: Step, tasks: str) -> NoReturn:
-    pytest.skip(f"pending: UC-10 {step.flow} «{step.text}» waits for {tasks}")
+def _his_answers_wait(world: "Uc10World", _step: Step) -> bool:
+    laptop = world.computers[_NEW_LAPTOP]
+    others = [world.computers[name] for name in ("nadia", "iker")]
+    return all(
+        not counted(other, laptop) and laptop.key in waiting_registrations(other.own)
+        for other in others
+    )
+
+
+def _greta_synchronises_again(world: "Uc10World", _step: Step) -> bool:
+    inner, greta, iker = world.world, world.computers["greta"], world.computers["iker"]
+    # Greta left on a Friday and returns on the third Friday after it. At first no notary answers
+    # and the storage names no writer, so Iker's last file waits for its stamps. A link meanwhile
+    # opens the shared folder to anyone.
+    inner.advance(11 * 24 * 60)
+    inner.silence_notaries()
+    world.key_writers.failure = CloudStoreUnreachableError("an invented silence")
+    iker.append()
+    _synchronise(iker)
+    world.key_writers.accesses[SHARED.folder] = [
+        *(opens_shared(name) for name in ("greta", *_MEMBERS)),
+        LINK,
+    ]
+    _synchronise(greta)
+    # Her answers count once the notaries stamp them, and each computer then receives them.
+    inner.silence_notaries(silent=False)
+    world.key_writers.failure = None
+    inner.advance(24 * 60)
+    _exchange_until_stamped(world)
+    return True
+
+
+def _exchange_until_stamped(world: "Uc10World") -> None:
+    """Let the computers synchronise in turn until every file that they hold has its stamps.
+
+    The scene's two notaries rest 15 seconds between requests, and its clock stands still during
+    an exchange, so each exchange stamps one file (D-371). Greta's return sends several files, and
+    the stamps of the others travel one by one in her later files (UC-10 E11, D-597).
+    """
+    computers = [world.computers[name] for name in ("greta", "nadia", "iker")]
+    for _ in range(_MOST_ROUNDS):
+        for computer in computers:
+            world.world.advance()
+            _synchronise(computer)
+        if not any(each.store.files_in(FileState.WAITING_FOR_STAMPS) for each in computers):
+            return
+    message = f"a file still waits for its stamps after {_MOST_ROUNDS} rounds"
+    raise AssertionError(message)
+
+
+def _the_notice_ends(world: "Uc10World", _step: Step) -> bool:
+    return not _silences(world, "nadia") and not _silences(world, "iker")
+
+
+def _she_checks_the_accesses_and_witnesses(world: "Uc10World", _step: Step) -> bool:
+    greta = world.computers["greta"]
+    left = world.key_writers.accesses[SHARED.folder]
+    assert opens_shared("bruno") in left, "the check removes no member's access"
+    assert LINK not in left, "the check removes the link"
+    files = world.world.store.files
+    sent = [
+        decode_record(line).type
+        for path, content in files.items()
+        if path.endswith(".jsonl") and sent_file_of(content).key == greta.key
+        for line in record_lines_of(content)
+    ]
+    return WITNESS_RECORD in sent
+
+
+def _she_countersigns_brunos_key(world: "Uc10World", _step: Step) -> bool:
+    laptop = world.computers[_NEW_LAPTOP]
+    others = [world.computers[name] for name in ("greta", "nadia", "iker")]
+    return all(
+        counted(other, laptop).count("Answer") == _ANSWERS_THAT_WAIT
+        and laptop.key not in waiting_registrations(other.own)
+        for other in others
+    )
+
+
+def _she_packs_the_missed_weeks(world: "Uc10World", _step: Step) -> bool:
+    # The week of her last files ends after she left, so it is the first of the three.
+    missed = {(_DAY + dt.timedelta(weeks=week)).date() for week in range(3)}
+    greta = world.computers["greta"]
+    kept = [item.record for item in greta.arrived()] + greta.waiting()
+    packed = {read_body(BundleBody, record).week for record in kept if record.type == BUNDLE}
+    return packed == missed
 
 
 GIVEN: Final[Mapping[str, Handler]] = {
@@ -331,6 +488,7 @@ WHEN: Final[Mapping[str, Handler]] = {
     "Bruno, an annotator, signs in on a new laptop in the second week and sends answers from it": (
         _bruno_signs_in_on_a_new_laptop
     ),
+    "Greta's computer synchronises again": _greta_synchronises_again,
 }
 THEN: Final[Mapping[str, Handler]] = {
     "every computer finds the key revoked at 18:30, so the file counts for nothing": (
@@ -365,4 +523,13 @@ THEN: Final[Mapping[str, Handler]] = {
     "the notice asks the coordinators to keep one computer online": (
         _it_asks_for_one_computer_online
     ),
+    "those answers wait, unapplied, on every other computer": _his_answers_wait,
+    "the notice ends": _the_notice_ends,
+    "Greta's computer runs the access check and witnesses the files still pending": (
+        _she_checks_the_accesses_and_witnesses
+    ),
+    "Greta's computer countersigns Bruno's new key, so that his waiting answers count": (
+        _she_countersigns_brunos_key
+    ),
+    "Greta's computer packs the three missed weeks": _she_packs_the_missed_weeks,
 }

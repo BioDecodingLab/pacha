@@ -49,6 +49,11 @@ _ENDED_ACCESS: Final = (
     "the act that ends her access erases the contact that names her account (D-769, D-770)"
 )
 
+_KEY_ANSWERS: Final = (
+    "task S-STAMP-KEYS under D-1114: the check of the new keys reads its own answers from these "
+    "rows until their records arrive (UC-10 E15, UC-44 E2.4)"
+)
+
 ADDITIONS: Final[tuple[Addition, ...]] = (
     # The access check erases the row once no access of hers is left, so the table holds an
     # erased contact only as long as a folder may still be open to her.
@@ -188,6 +193,11 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
             ),
         ),
         key=("line", "folder"),
+    ),
+    Addition(
+        "countersignature",
+        _KEY_ANSWERS,
+        (required("person", "TEXT", "PersonId: whose key the record countersigns"),),
     ),
     # Each Person record that gives a display name keeps one row with its place in the record
     # series, so that of two equal names the one whose record comes first counts on every
@@ -439,6 +449,11 @@ ADDITIONS: Final[tuple[Addition, ...]] = (
                 "bool: it only arrived after its author's access or role ended (CE-7)",
             ),
         ),
+    ),
+    Addition(
+        "registration_rejection",
+        _KEY_ANSWERS,
+        (required("person", "TEXT", "PersonId: whom the refused registration names"),),
     ),
     # A record's row names one file. Each other accepted file that holds the record with a text has
     # a row here, so an act on the record finds every file without reading one.

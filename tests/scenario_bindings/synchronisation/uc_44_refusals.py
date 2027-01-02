@@ -9,6 +9,7 @@ it waits for (D-1114).
 """
 
 import datetime as dt
+import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import Final
@@ -42,6 +43,8 @@ from pacha.shared_kernel.records import Record, encode_record, make_record
 from pacha.synchronisation.adapters.named_folder_store import NamedFolderStore
 from pacha.synchronisation.arrival_check import FORMAT_READERS
 from pacha.synchronisation.domain import (
+    COORDINATORS_FOLDER,
+    PEOPLE_FOLDER,
     SHARED_FOLDER,
     ComputerKey,
     folder_name_of,
@@ -52,6 +55,7 @@ from pacha.synchronisation.exchange_store import ExchangeStore, FileState
 from pacha.synchronisation.file_parts import fingerprint_of_file, with_stamps
 from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.incoming import ActJudgement, Incoming
+from pacha.synchronisation.key_check import WRONG_WRITER
 from pacha.synchronisation.key_trust import TrustedKeys
 from pacha.synchronisation.records import (
     COUNTERSIGNATURE,
@@ -67,6 +71,7 @@ from pacha.synchronisation.stamps import encode_stamp
 from pacha.synchronisation.store import MembershipRows
 from tests.acceptance.steps.scenario import Keyword
 from tests.scenario_bindings.synchronisation.uc_44_checks import check_access
+from tests.scenario_bindings.synchronisation.uc_44_new_keys import check_new_keys, land_on
 from tests.scenario_bindings.synchronisation.uc_44_world import (
     CELIA,
     COMMITMENT,
@@ -76,12 +81,12 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     ORGANISATION,
     ROOT,
     RUT,
-    WRITER,
     SignUpWorld,
     Steps,
     wait,
 )
 from tests.support.exchange_world import FakeStampChecker
+from tests.support.folder_access import account
 from tests.support.founding import FoundingWorld
 from tests.support.key_registrations import keep_arrived_in_file, keep_waiting_records
 from tests.support.mounted_store import MountedStore
@@ -108,8 +113,6 @@ _OFFICE: Final = "the office's computer"
 _LIDIA_LOGIN: Final = DriveCredentials(user_name="lolmos", password=f"{PASSWORD}-lidia")
 """Lidia's PACHA login, whose password differs from Rut's, so a leak names its owner."""
 _BRUNOS_PASSWORD: Final = f"{PASSWORD}-bruno"
-_REASON: Final = "the account that wrote the registration is not the contact in her person file"
-"""Why Celia's computer rejects Hugo's registration under Nuria's record (UC-44 E15.1)."""
 _ANSWER: Final = "Answer"
 """The type of Annotation's answer record, which Hugo signs with his key."""
 _REPLY_BODIES: Final[Mapping[str, type[CountersignatureBody | RegistrationRejectionBody]]] = {
@@ -123,24 +126,9 @@ _NOTARIES: Final = ("Notaría Uno", "Notaría Dos")
 """The two invented notaries that stamp each file of the forged key (D-371)."""
 
 # What each pending step waits for. The board's tasks build each part; the scenario names it.
-_CONTACT_OF_A_SIGN_UP: Final = (
-    "a coordinator's computer that writes the account of a sign-up into her person file in the"
-    " coordinators' folder (UC-44 main.3); only create_person writes that file, and no task on"
-    " the board builds it"
-)
-_REJECTION_NOTICE: Final = (
-    "a notice of the Desktop shell for a RegistrationRejection record, which names the person,"
-    " the account and the computer (UC-44 E15.1); no merged reaction lists one, and no task on"
-    " the board builds it"
-)
-_CONFIRMATION_FIRST: Final = (
-    "the rule of D-1003 that a coordinator's computer stamps a first sign-up on a network drive"
-    " only once a coordinator confirms her, which no merged code makes"
-)
 _DRIVE_KEY: Final = (
-    "register_computer_key on a network drive, which refuses every person until a record names"
-    " her without an account, and P4 of that command, the proof of her PACHA password (D-1003);"
-    " no task on the board builds either"
+    "task S-NET-KEYS (issue #1154), the answer to a later key on a network drive, which only the"
+    " proof of the person's PACHA password gives (D-1003)"
 )
 
 
@@ -218,7 +206,12 @@ def _teo_signs_up(world: SignUpWorld, found: re.Match[str]) -> None:
     world.sign_up("Teo", found[2], full_name=found[1])
     # Celia's computer receives his sign-up, countersigns his key and runs the access check of
     # its exchange (UC-44 E2.3, UC-10 E10).
+    shared, accesses = f"{ROOT}/{SHARED_FOLDER}", world.office.console.accesses
+    accesses[shared] = [*accesses.get(shared, []), account(INVITEES["Teo"].account)]
     world.countersign("Teo")
+    # This world gives Teo's row before the person files are read, so the access check, whose own
+    # tests hold his access, reads the folder without it.
+    accesses[shared].pop()
     check_access(world)
 
 
@@ -243,8 +236,9 @@ def _teo_holds_a_key(world: SignUpWorld, found: re.Match[str]) -> None:
     r" account the folder was shared with into his person file in the coordinators' folder",
 )
 def _celia_writes_his_contact(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, _CONTACT_OF_A_SIGN_UP)
+    del found
+    path = f"{ROOT}/{COORDINATORS_FOLDER}/{PEOPLE_FOLDER}/{world.people['Teo']}.json"
+    assert json.loads(world.office.cloud.files[path])["contact"] == INVITEES["Teo"].account
 
 
 @REFUSALS.step(
@@ -252,12 +246,12 @@ def _celia_writes_his_contact(world: SignUpWorld, found: re.Match[str]) -> None:
     r"Celia's computer checks that the same account wrote his key registration, and stamps it",
 )
 def _celia_stamps_teos_key(world: SignUpWorld, found: re.Match[str]) -> None:
+    del found
     (stamp,) = world.stamps_of("Teo")
     assert stamp.author == world.people[CELIA]
     assert world.member_computer().service.get_computer_key_state(world.key_of("Teo")) is (
         KeyState.COUNTERSIGNED
     )
-    wait(found, WRITER)
 
 
 @REFUSALS.step(Keyword.THEN, r"PACHA alerts the coordinators at once")
@@ -503,8 +497,8 @@ def _lidia_awaits_a_role(world: SignUpWorld, found: re.Match[str]) -> None:
 
 @REFUSALS.step(Keyword.THEN, r"no computer stamps Lidia's key while her sign-up waits")
 def _nobody_stamps_lidias_key(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, _CONFIRMATION_FIRST)
+    del found
+    assert _naming(world.waiting(RUT), COUNTERSIGNATURE, _lidias_key(world)) == []
 
 
 @REFUSALS.step(Keyword.WHEN, r'Rut confirms Lidia\'s sign-up in "Personas" a day later')
@@ -516,11 +510,8 @@ def _rut_confirms_lidia(world: SignUpWorld, found: re.Match[str]) -> None:
         {**no_changes(), "roles_to_grant": (grant_of(Role.ANNOTATOR),)}
     )
     rut.service.update_person(world.people[RUT], world.people[_LIDIA], changes)
-    # Rut's computer then stamps the key that waited for the confirmation (D-1003).
-    office = world.drive_computer(_OFFICE)
-    held = key_of(office, world.people[_LIDIA])
-    rut_key = key_of(rut, world.people[RUT]).computer_key
-    rut.service.countersign_key_registration(rut_key, held.computer_key)
+    # Rut's role for Lidia arrives, and her computer then stamps the key that waited (D-1003).
+    _check_the_drive(world)
 
 
 @REFUSALS.step(Keyword.THEN, r"Rut's computer stamps Lidia's key")
@@ -528,6 +519,15 @@ def _rut_stamps_lidias_key(world: SignUpWorld, found: re.Match[str]) -> None:
     del found
     (stamp,) = _naming(world.waiting(RUT), COUNTERSIGNATURE, _lidias_key(world))
     assert stamp.author == world.people[RUT]
+
+
+def _check_the_drive(world: SignUpWorld) -> None:
+    """Check the new keys that wait on Rut's computer, whose drive names no writer (UC-44 E3)."""
+    rut = world.drive_office
+    rut_key = key_of(rut, world.people[RUT]).computer_key
+    land_on(rut, world.waiting(RUT), rut_key)
+    drive = StorageKind.NETWORK_DRIVE
+    check_new_keys(rut, world.people[RUT], rut_key, DRIVE_ROOT, world.notices, storage=drive)
 
 
 def _bring_sign_up(world: SignUpWorld, name: str, person: PersonId) -> None:
@@ -544,6 +544,8 @@ def _bring_sign_up(world: SignUpWorld, name: str, person: PersonId) -> None:
     rut, computer = world.drive_office, world.drive_computer(name)
     keep_waiting_records(rut.own, key_of(computer, person), world.made_on(computer), rut.clock)
     rut.bus.catch_up()
+    # The check of the same exchange stamps no key of a sign-up that nobody confirmed (D-1003).
+    _check_the_drive(world)
 
 
 def _drive_request(world: SignUpWorld, display_name: str, login: DriveCredentials) -> SignUpRequest:
@@ -645,10 +647,12 @@ def _hugo_writes_a_registration(world: SignUpWorld, found: re.Match[str]) -> Non
     _send_forged_file(world, forged, [registration])
     for computer in (office, member):
         _read_the_shared_folder(world, computer)
-    # Celia's computer rejects the key, and the rejection reaches every computer in a file of
-    # Celia's key, since trust reads the key that signed the file (UC-44 E15.1, D-954). Hugo's
-    # computer receives the founding record with it, as the others hold it already.
-    office.service.reject_key_registration(world.celia_key, forged.computer_key, _REASON)
+    # Celia's computer finds that Hugo's account wrote it and rejects the key. The rejection
+    # reaches every computer in a file of Celia's key, since trust reads the key that signed the
+    # file (UC-44 E15.1, D-954). Hugo's computer receives the founding record with it, as the
+    # others hold it already.
+    office.console.writers[forged.computer_key] = INVITEES["Hugo"].account
+    check_new_keys(office, world.people[CELIA], world.celia_key, ROOT, world.notices)
     (rejection,) = _naming(world.waiting(CELIA), REGISTRATION_REJECTION, forged.computer_key)
     founding = [r for r in world.waiting(CELIA) if r.type == FOUNDING_RECORD]
     for computer in (office, member):
@@ -686,8 +690,8 @@ def _hugo_signs_answers(world: SignUpWorld, found: re.Match[str]) -> None:
     r" Hugo's account wrote it",
 )
 def _celia_finds_hugos_account(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, WRITER)
+    del found
+    assert _refusal_told(world)["account"] == INVITEES["Hugo"].account
 
 
 @REFUSALS.step(
@@ -699,7 +703,7 @@ def _celia_rejects(world: SignUpWorld, found: re.Match[str]) -> None:
     key = _forged_key(world)
     assert _naming(world.waiting(CELIA), COUNTERSIGNATURE, key) == []
     (rejection,) = _naming(world.waiting(CELIA), REGISTRATION_REJECTION, key)
-    assert read_body(RegistrationRejectionBody, rejection).reason == _REASON
+    assert read_body(RegistrationRejectionBody, rejection).reason == WRONG_WRITER
 
 
 @REFUSALS.step(
@@ -707,8 +711,20 @@ def _celia_rejects(world: SignUpWorld, found: re.Match[str]) -> None:
     r"PACHA alerts every coordinator, naming Nuria's record, Hugo's account and his computer",
 )
 def _the_coordinators_hear_of_the_rejection(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, _REJECTION_NOTICE)
+    del found
+    # A coordinator reads which computer it is by the first characters of its key's fingerprint.
+    assert _refusal_told(world) == {
+        "account": INVITEES["Hugo"].account,
+        "computer_key": _forged_key(world),
+        "person": str(world.people["Nuria"]),
+    }
+
+
+def _refusal_told(world: SignUpWorld) -> dict[str, str]:
+    """Read the notice that tells Celia, the coordinator here, of the refused key."""
+    key = (world.people[CELIA], NoticeKind.KEY_REGISTRATION_REFUSED, _forged_key(world))
+    told: dict[str, str] = json.loads(world.notices.told[key] or "")
+    return told
 
 
 @REFUSALS.step(

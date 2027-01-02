@@ -122,7 +122,6 @@ from pacha.synchronisation.exchange_sources import (
     ExchangeServices,
     FolderList,
     NoExtraKeys,
-    ThisComputersWaiting,
 )
 from pacha.synchronisation.exchange_store import ArrivalHistory
 from pacha.synchronisation.incoming import ActJudgement
@@ -140,6 +139,7 @@ from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file as open_synchronisation_file
 from pacha.synchronisation.unsent_acts import ActSends, drop_lines_taken_back
 from pacha.synchronisation.waiting_keys import SignUpsToConfirm
+from pacha.synchronisation.waiting_records import ThisComputersWaiting
 
 if TYPE_CHECKING:
     from pacha.annotation.service import Annotation

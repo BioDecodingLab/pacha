@@ -68,9 +68,9 @@ class StoreNotices(Protocol):
     The notices concern the store's room, the record files that fail the arrival check, the
     computer's clock when it is off (UC-10 E19.2) and three days without a file from any
     coordinator's computer (UC-10 E28). They also concern a new computer key whose registration
-    waits for a coordinator's countersignature (UC-10 E12.3, D-954). The shell keeps them in its
-    own file (D-1059), so Synchronisation and membership hands each notice over and never writes
-    that file.
+    waits for a coordinator's countersignature or was refused (UC-10 E12.3 and E15, D-954). The
+    shell keeps them in its own file (D-1059), so Synchronisation and membership hands each notice
+    over and never writes that file.
     """
 
     def tell(self, person: PersonId, kind: NoticeKind, text: str | None, occasion: str) -> None:
@@ -78,10 +78,12 @@ class StoreNotices(Protocol):
 
         Args:
             person: The person of this computer: a coordinator for the room, the files and a new
-                computer key, and any member for the clock and the coordinators' silence.
+                computer key, and any member for the clock, the coordinators' silence and the
+                refusal of her own computer's key.
             kind: StoreFull, RoomRunningOut or ItemsRemaining for the room; RecordFileRejected,
                 RecordFileMissing, FileNameMismatch or MisplacedFile for a file; ComputerAdded
-                for a new computer key whose registration waits; ClockOff for the clock;
+                for a new computer key whose registration waits; KeyRegistrationRefused for one
+                that a coordinator's computer refused; ClockOff for the clock;
                 NoCoordinatorSynchronised for the coordinators' silence.
             text: What the notice names, such as the items that remain, the clock's error in
                 whole seconds, or the person of a new key with the command that made it; None for
@@ -89,6 +91,18 @@ class StoreNotices(Protocol):
             occasion: Names what the notice is about, such as the episode of the store's state
                 or of the clock, the file, the time of the coordinators' last file, or the new
                 key's fingerprint, so a second exchange lists nothing new.
+        """
+
+    def lists(self, person: PersonId, kind: NoticeKind, occasion: str) -> bool:
+        """Tell whether an occasion of a kind already listed its notice, read or unread.
+
+        A caller that asks the storage for a notice's words asks here first, so a notice that
+        stands costs no request at the next exchange.
+
+        Args:
+            person: The person of this computer.
+            kind: The notice's kind.
+            occasion: What the notice is about, as ``tell`` takes it.
         """
 
     def end(self, person: PersonId, kind: NoticeKind, *, spared: str) -> None:

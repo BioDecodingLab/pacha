@@ -45,7 +45,7 @@ from pacha.synchronisation.domain import (
 from pacha.synchronisation.exchange_parts import SigningKeys
 from pacha.synchronisation.exchange_store import ExchangeStore, FileState, ReadRecord
 from pacha.synchronisation.file_parts import SHORTEST_RECORD_LINE, last_line_of, record_lines_of
-from pacha.synchronisation.ports import StampChecker
+from pacha.synchronisation.ports import FileCopy, StampChecker
 from pacha.synchronisation.stamps import arrival_of
 from pacha.synchronisation.store import MembershipRows
 
@@ -67,6 +67,49 @@ class WaitingRegistration:
         return ComputerKey.registered(
             self.body.person, self.body.computer, bytes.fromhex(self.body.public_key)
         )
+
+
+@dataclass(frozen=True, slots=True)
+class WaitingKey:
+    """A new key that waits on this computer, with each file that registers it for one person.
+
+    Attributes:
+        registration: The one registration under which a coordinator's computer answers the key.
+        copies: Every waiting file that registers the key for the person of ``registration``.
+            Anyone who writes in the folder can put a copy beside the first file (D-1114).
+    """
+
+    registration: WaitingRegistration
+    copies: Sequence[FileCopy]
+
+
+@dataclass(frozen=True, slots=True)
+class KeyTrust:
+    """What the founding record and the coordinators' counted answers say of each key (D-954).
+
+    Attributes:
+        trusted: The person who holds each key that counts, under the key's fingerprint.
+        refused: The person whom the registration of each refused key named, under the key's
+            fingerprint. The founder's first key needs no answer, so no refusal lists it.
+    """
+
+    trusted: Mapping[ComputerKeyId, PersonId]
+    refused: Mapping[ComputerKeyId, PersonId]
+
+    @classmethod
+    def read(cls, own: OwnFile) -> Self:
+        """Follow the chain of trust in the module's own file.
+
+        Args:
+            own: The module's own file, which holds the arrived records.
+
+        Returns:
+            The keys that count and the refused ones; none before the founding record arrives.
+        """
+        chain = _Chain.read(own.connection)
+        refusals = {key: who for key, who in chain.refused.items() if key not in chain.founder}
+        trusted = {key: who for key, who in chain.holders.items() if key not in refusals}
+        return cls(trusted, refusals)
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +147,43 @@ def waiting_registrations(
         Each waiting registration under its key's fingerprint.
     """
     return _listed(_new_key_files(own, check))
+
+
+def waiting_keys(
+    own: OwnFile, check: FileCheck = FORMAT_READERS.check
+) -> Mapping[ComputerKeyId, WaitingKey]:
+    """List each new key that waits on this computer with the files that register it.
+
+    Args:
+        own: The module's own file.
+        check: The arrival check of a record file, whatever its format (D-1046, D-1093).
+
+    Returns:
+        Each key of ``waiting_registrations`` under its fingerprint, a refused one included. The
+        copies stand in the order of their paths, so no order of arrival changes the list.
+    """
+    files = list(_new_key_files(own, check))
+    listed = _listed(files)
+    copies: dict[ComputerKeyId, list[FileCopy]] = {key: [] for key in listed}
+    for file in files:
+        person = listed[file.key].body.person
+        if any(registration.body.person == person for registration in file.registrations):
+            copies[file.key].append(file.copy)
+    return {key: WaitingKey(listed[key], tuple(held)) for key, held in copies.items()}
+
+
+def granted_people(own: OwnFile) -> frozenset[PersonId]:
+    """List the people to whom a counted record gives a role.
+
+    Args:
+        own: The module's own file.
+
+    Returns:
+        The people, whether or not the role is still in force. A grant that waits in the outbox,
+        or in a file without its stamps, names nobody here (D-597).
+    """
+    grants = _counted_bodies(own, records.ROLE_GRANT, records.RoleGrantBody)
+    return frozenset(grant.person for grant in grants)
 
 
 def waiting_sign_ups(
@@ -299,6 +379,7 @@ class _NewKeyFile:
 
     Attributes:
         key: The key that signed the file.
+        copy: The file's path and bytes.
         fingerprint: The file's fingerprint, which the notaries stamped.
         stamps: The stamps of the file's last line.
         records: The records of the file, without a line that someone changed after its author
@@ -307,6 +388,7 @@ class _NewKeyFile:
     """
 
     key: ComputerKeyId
+    copy: FileCopy
     fingerprint: Fingerprint
     stamps: Sequence[str]
     records: Sequence[ReadRecord]
@@ -314,7 +396,8 @@ class _NewKeyFile:
 
 
 def _new_key_files(own: OwnFile, check: FileCheck) -> Iterator[_NewKeyFile]:
-    for key, content in _files_in(own, FileState.WAITING_FOR_KEY):
+    for key, copy in _files_in(own, FileState.WAITING_FOR_KEY):
+        content = copy.content
         lines = _read_lines(content)
         named = _registrations_of(key, [read for read in lines if read is not None])
         if not named:
@@ -332,7 +415,7 @@ def _new_key_files(own: OwnFile, check: FileCheck) -> Iterator[_NewKeyFile]:
         registrations = _registrations_of(key, signed)
         if registrations:
             stamps = last_line_of(content).stamps
-            yield _NewKeyFile(key, checked.fingerprint, stamps, signed, registrations)
+            yield _NewKeyFile(key, copy, checked.fingerprint, stamps, signed, registrations)
 
 
 def _registrations_of(
@@ -424,13 +507,7 @@ def _known_people(own: OwnFile) -> frozenset[PersonId]:
     A record counts here too while its file waits only for its notary stamps, since its key is
     already trusted and a forger can read the file (D-597).
     """
-    bodies: list[_NamingBody | None] = [
-        _read_or_none(records.PersonBody, str(body))
-        for (body,) in own.connection.execute(
-            'SELECT "body" FROM "record" WHERE "verdict" = ? AND "type" = ?',
-            (to_column(Verdict.COUNTS), records.PERSON),
-        ).fetchall()
-    ]
+    bodies: list[_NamingBody | None] = [*_counted_bodies(own, records.PERSON, records.PersonBody)]
     bodies += [
         _body_or_none(_NAMING_BODIES[read.record.type], read.record)
         for read in _records_in(own, FileState.WAITING_FOR_STAMPS)
@@ -446,6 +523,16 @@ def _known_people(own: OwnFile) -> frozenset[PersonId]:
     # here, whose record still waits in the outbox (D-1091).
     removed = own.connection.execute('SELECT "id" FROM "person_removal"').fetchall()
     return frozenset(named | {PersonId(uuid.UUID(str(person))) for (person,) in removed})
+
+
+def _counted_bodies[B: FrozenModel](own: OwnFile, record_type: str, model: type[B]) -> list[B]:
+    """Read the body of each counted record of a type, without those that do not read."""
+    rows = own.connection.execute(
+        'SELECT "body" FROM "record" WHERE "verdict" = ? AND "type" = ?',
+        (to_column(Verdict.COUNTS), record_type),
+    ).fetchall()
+    read = (_read_or_none(model, str(body)) for (body,) in rows)
+    return [body for body in read if body is not None]
 
 
 _TRUST_RECORDS: Final = (
@@ -521,14 +608,15 @@ class _Chain:
         spares: The founder's spare key, under its fingerprint.
         holders: The person who holds each key of the chain.
         vouched: The public part of each key that a counted countersignature vouches for.
-        refused: The keys that a coordinator's counted refusal names.
+        refused: The keys that a coordinator's counted refusal names, each with the person whom
+            the refused registration named.
     """
 
     founder: Mapping[ComputerKeyId, bytes]
     spares: Mapping[ComputerKeyId, SpareKey]
     holders: Mapping[ComputerKeyId, PersonId]
     vouched: Mapping[ComputerKeyId, bytes]
-    refused: frozenset[ComputerKeyId]
+    refused: Mapping[ComputerKeyId, PersonId]
 
     @classmethod
     def read(cls, connection: sqlite3.Connection) -> Self:
@@ -554,11 +642,11 @@ class _Chain:
         signers = _Signers(connection, file_keys, holders)
         vouched = _follow(signers, spares, holders, counted[records.COUNTERSIGNATURE])
         refusals = _rejections(counted[records.REGISTRATION_REJECTION])
-        refused_keys = frozenset(
-            rejection.computer_key
+        refused_keys = {
+            rejection.computer_key: rejection.person
             for record, rejection in refusals
             if signers.by_a_coordinator(record, rejection.signed_by)
-        )
+        }
         return cls(founder, spares, holders, vouched, refused_keys)
 
 
@@ -726,14 +814,14 @@ def _file_keys(
 
 
 def _records_in(own: OwnFile, state: FileState) -> Iterator[ReadRecord]:
-    for _, content in _files_in(own, state):
-        yield from (read for read in _read_lines(content) if read is not None)
+    for _, copy in _files_in(own, state):
+        yield from (read for read in _read_lines(copy.content) if read is not None)
 
 
-def _files_in(own: OwnFile, state: FileState) -> Iterator[tuple[ComputerKeyId, bytes]]:
+def _files_in(own: OwnFile, state: FileState) -> Iterator[tuple[ComputerKeyId, FileCopy]]:
     for file in ExchangeStore(own).files_in(state):
         if file.key is not None and file.content is not None:
-            yield file.key, file.content
+            yield file.key, FileCopy(file.path, file.content)
 
 
 def _read_lines(content: bytes) -> Sequence[ReadRecord | None]:

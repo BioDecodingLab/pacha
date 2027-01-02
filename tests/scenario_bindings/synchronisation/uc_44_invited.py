@@ -31,7 +31,6 @@ from tests.scenario_bindings.synchronisation.uc_44_world import (
     CELIA,
     INVITEES,
     ORGANISATION,
-    WRITER,
     SignUpWorld,
     Steps,
     wait,
@@ -234,8 +233,11 @@ def _the_shared_folder_alone(world: SignUpWorld, found: re.Match[str]) -> None:
 
 @INVITED.step(Keyword.THEN, r"Celia's computer, the first coordinator's computer to receive .*")
 def _celias_computer_checks_the_writer(world: SignUpWorld, found: re.Match[str]) -> None:
-    del world
-    wait(found, WRITER)
+    del found
+    # The check stamps a key only when the account that wrote it is the contact Celia recorded.
+    account = world.office.console.writers[world.key_of("Adrián")]
+    assert account == INVITEES["Adrián"].account
+    assert len(world.stamps_of("Adrián")) == 1
 
 
 @INVITED.step(Keyword.THEN, r"Celia's computer stamps his key")

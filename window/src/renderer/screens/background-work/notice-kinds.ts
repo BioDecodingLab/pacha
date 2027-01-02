@@ -25,7 +25,7 @@ import {
   grantText,
   itemsRemainingText,
   KEPT_CAUSE,
-  KEY_REFUSED,
+  keyRefusedText,
   keptActsText,
   type KeptCause,
   momentText,
@@ -35,6 +35,7 @@ import {
   type NoticeText,
   silentCoordinatorsText,
   unregisteredKeyText,
+  THIS_KEY_REFUSED,
 } from './texts.ts';
 
 type Notice = components['schemas']['Notice'];
@@ -148,6 +149,23 @@ function computerAdded(notice: Notice, context: WordsContext): NoticeWords | und
     return card(newKeyText(name, when), 'key');
   }
   return act === 'register_computer_key' ? card(computerAddedText(name, when), 'key') : undefined;
+}
+
+// A coordinator reads the person record, the computer and the account that wrote the registration,
+// which the core leaves out when the storage names none (UC-10 E15.2). The person of the refused
+// computer reads another text, which names no account (UC-44 E15).
+function keyRefused(notice: Notice, context: WordsContext): NoticeWords | undefined {
+  const keys = readKeys(notice.text);
+  if (keys?.['this_computer'] === true) {
+    return card(THIS_KEY_REFUSED, 'warning');
+  }
+  const person = textOf(keys?.['person']);
+  const key = textOf(keys?.['computer_key']);
+  if (person === null || key === null) {
+    return undefined;
+  }
+  const name = nameOrSomeone(context, person);
+  return card(keyRefusedText(name, shortKey(key), textOf(keys?.['account'])), 'warning');
 }
 
 function rejectedFile(notice: Notice): NoticeWords | undefined {
@@ -316,10 +334,7 @@ const KINDS: Readonly<
   Partial<Record<NoticeKind, (notice: Notice, context: WordsContext) => NoticeWords | undefined>>
 > = {
   ComputerAdded: computerAdded,
-  // UC-10 E15.2 has the card name the person record, the account that wrote the registration
-  // and the computer (contract of `reject_key_registration`). The core does not raise this
-  // notice yet, so the words come from the kind alone until it does.
-  KeyRegistrationRefused: () => card(KEY_REFUSED, 'warning'),
+  KeyRegistrationRefused: keyRefused,
   RecordFileRejected: rejectedFile,
   ItemsRemaining: itemsRemaining,
   NoCoordinatorSynchronised: silentCoordinators,

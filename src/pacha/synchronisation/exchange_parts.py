@@ -10,9 +10,14 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pacha.shared_kernel.dtos import SharedFolder
-from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, StorageAccountId
+from pacha.shared_kernel.identifiers import (
+    ComputerKeyId,
+    OrganisationId,
+    PersonId,
+    StorageAccountId,
+)
 from pacha.shared_kernel.record_files import RecordSigner
-from pacha.synchronisation.ports import FolderAccess
+from pacha.synchronisation.ports import FileCopy, FolderAccess
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,11 +83,15 @@ class SignerSource(Protocol):
 
 
 class FolderSharing(Protocol):
-    """Reads and changes who can open a folder, all that the access check asks of the storage.
+    """What a coordinator's computer asks of the storage beside its files.
 
-    ``StorageProviderPort`` has the same six methods, so the storage adapter serves this protocol
-    too (UC-10 E10, D-595). The check calls the first four. Task S-SHARE-GRANT brings the calls of
-    the last two (UC-36 main-create.2).
+    The access check calls the first four methods, which read and change who can open a folder
+    (UC-10 E10, D-595). The check of the new computer keys calls ``account_that_wrote``, and so
+    does the notice of a refused key. For a person who signed up unrecorded, the key check also
+    calls ``accesses_of``, to find her account, and ``write_contact_file`` (UC-44 E2.3, D-954).
+    Nothing calls ``share_folder`` and ``add_drive_member`` yet: task S-SHARE-GRANT (#1152)
+    brings the calls (UC-36 main-create.2). ``StorageProviderPort`` has the same methods, so the
+    storage adapter serves this protocol too.
     """
 
     def accesses_of(self, folder: str) -> list[FolderAccess]:
@@ -127,4 +136,18 @@ class FolderSharing(Protocol):
         Raises:
             CloudStoreRefusedError: When the storage refuses.
             CloudStoreError: When the storage did not answer.
+        """
+
+    def account_that_wrote(self, file: FileCopy) -> StorageAccountId | None:
+        """Give the account that wrote the bytes of a file, or None when the storage names none.
+
+        Raises:
+            CloudStoreError: When the storage did not answer.
+        """
+
+    def write_contact_file(self, person: PersonId, contact: str) -> None:
+        """Write a person's contact into her file in the coordinators' folder (D-933).
+
+        Raises:
+            CloudStoreError: When the storage did not keep the file.
         """

@@ -45,6 +45,7 @@ import logging
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Final
 
 from pacha.shared_kernel.bus import WaitingRecord, WaitingRecords
@@ -71,6 +72,8 @@ from pacha.synchronisation.store import MembershipRows
 from pacha.synchronisation.store_silence import is_silence
 
 _LOG: Final = logging.getLogger(__name__)
+
+_NOBODY: Final[Mapping[PersonId, StorageAccountId]] = MappingProxyType({})
 
 
 class AccessVerdict(StrEnum):
@@ -259,7 +262,13 @@ class AccessCheck:
         self._alert = alert
         self._waiting = waiting
 
-    def run(self, member: PersonId, *, knows_every_contact: bool) -> None:
+    def run(
+        self,
+        member: PersonId,
+        *,
+        knows_every_contact: bool,
+        newcomers: Mapping[PersonId, StorageAccountId] = _NOBODY,
+    ) -> None:
         """Run the check, once at each exchange, on a computer whose person is a coordinator.
 
         Each check that finds an extra access, a setting turned off or a member awaiting a role
@@ -278,16 +287,22 @@ class AccessCheck:
         Args:
             member: The person of this computer; only a coordinator in force runs the check
                 (D-357, D-595).
-            knows_every_contact: Whether this computer holds the contact of every member who has
-                one. If not, the check leaves in place the access of each account that no contact
-                here names, and the alert lists that access without the account.
+            knows_every_contact: Whether this computer knows the contact of every member who has
+                one, the newcomers included. If not, the check leaves in place the access of each
+                account that no contact here names, and the alert lists that access without the
+                account.
+            newcomers: The contact of each person whose key a coordinator's computer countersigned
+                and whose own record still waits (``key_check``). She awaits a role, so her access
+                to the shared folder stays and the alert names her (UC-44 E2.4).
         """
         now = self._clock.now()
         rows = MembershipRows(self._own.connection)
         if Role.COORDINATOR not in rows.roles_in_force(member, now):
             self._forget(EndedAccess(self._own.connection).kept_accounts())
             return
-        found, turned_off = self._check_folders(rows, now, knows_every_contact=knows_every_contact)
+        found, turned_off = self._check_folders(
+            rows, now, knows_every_contact=knows_every_contact, newcomers=newcomers
+        )
         occasion = now.isoformat()
         if found or turned_off:
             self._alert.tell(
@@ -301,13 +316,21 @@ class AccessCheck:
         if removed or turned_off:
             body = FolderAccessRemovalBody(accesses=removed, sharing_turned_off=tuple(turned_off))
             self._alert.record(member, body)
-        awaiting = rows.awaiting_role(first_waiting_authors(self._waiting.waiting()))
+        awaiting = [
+            *rows.awaiting_role(first_waiting_authors(self._waiting.waiting())),
+            *sorted(newcomers),
+        ]
         if awaiting:
             members = [str(person) for person in awaiting]
             self._alert.tell(member, NoticeKind.MEMBER_AWAITING_ROLE, occasion, members=members)
 
     def _check_folders(
-        self, rows: MembershipRows, now: dt.datetime, *, knows_every_contact: bool
+        self,
+        rows: MembershipRows,
+        now: dt.datetime,
+        *,
+        knows_every_contact: bool,
+        newcomers: Mapping[PersonId, StorageAccountId],
     ) -> tuple[list[_Found], list[FolderKind]]:
         """Read every folder and withdraw what nobody should hold.
 
@@ -316,7 +339,9 @@ class AccessCheck:
         """
         ended = EndedAccess(self._own.connection)
         kept, ended_people = ended.kept_accounts(), ended.people()
-        contacts = _Contacts(_contacts(rows, kept, ended_people, now), complete=knows_every_contact)
+        by_account = _contacts(rows, kept, ended_people, now)
+        _add_newcomers(by_account, newcomers)
+        contacts = _Contacts(by_account, complete=knows_every_contact)
         readings = self._read()
         found, turned_off = self._withdraw_from_all(readings, contacts)
         if len(readings) == len(self._kinds) and not any(map(_hides_an_account, readings)):
@@ -495,9 +520,9 @@ def _contacts(
 
     A member's contact is the storage account that her folders are shared with (D-933). This
     computer holds the contacts typed on it and those that its exchanges read in the coordinators'
-    folder (``person_files``). Nobody writes a contact there for a member who signed up without
-    being recorded first, so she counts as no member here. Storages compare an address without its
-    case, so the check does too.
+    folder (``person_files``). The check of the new keys writes the contact of a member who signed
+    up unrecorded there (``key_check``). Storages compare an address without its case, so the
+    check does too.
 
     An active member holds the folders of her roles in force. One whom no grant names yet holds
     the shared folder alone: a coordinator may record her without a role and grant a specialist's
@@ -534,6 +559,22 @@ def _contacts(
                 person=who, roles=roles if holds_a_folder else None, access_ended=who in ended
             )
     return found
+
+
+def _add_newcomers(
+    by_account: dict[str, _Contact], newcomers: Mapping[PersonId, StorageAccountId]
+) -> None:
+    """Add each newcomer under her account, as a member whom no grant names yet.
+
+    A known person who holds a folder keeps the account, since her roles count. A person who was
+    deleted and signs up anew is such a newcomer, and her old record holds no folder any more.
+    """
+    for person, account in newcomers.items():
+        known = by_account.get(account.casefold())
+        if known is None or known.roles is None:
+            by_account[account.casefold()] = _Contact(
+                person=person, roles=frozenset(), access_ended=False
+            )
 
 
 def first_waiting_authors(waiting: Iterable[WaitingRecord]) -> dict[PersonId, PersonId]:

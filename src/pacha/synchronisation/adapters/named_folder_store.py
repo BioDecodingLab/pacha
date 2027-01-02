@@ -17,7 +17,7 @@ import dataclasses
 from collections.abc import Callable, Sequence
 from typing import Protocol
 
-from pacha.shared_kernel.identifiers import StorageAccountId
+from pacha.shared_kernel.identifiers import PersonId, StorageAccountId
 from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.domain import ORGANISATION_FOLDER
 from pacha.synchronisation.exchange_parts import FolderSharing
@@ -26,6 +26,7 @@ from pacha.synchronisation.ports import (
     ChangeList,
     CloudStore,
     CloudStoreError,
+    FileCopy,
     FolderAccess,
     FolderItems,
     HashKind,
@@ -338,6 +339,32 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
             CloudStoreError: Before a founding or a sign-up, or when the storage fails.
         """
         return self._sharing.accesses_of(self._path(folder))
+
+    def account_that_wrote(self, file: FileCopy) -> StorageAccountId | None:
+        """Read which account wrote a file of the organisation's folders.
+
+        Args:
+            file: The file as this computer received it, by its name from «PACHA · name».
+
+        Returns:
+            The account, or None when the storage names none for these bytes.
+
+        Raises:
+            CloudStoreError: Before a founding or a sign-up, or when the storage fails.
+        """
+        return self._sharing.account_that_wrote(FileCopy(self._path(file.path), file.content))
+
+    def write_contact_file(self, person: PersonId, contact: str) -> None:
+        """Write a person's contact into her file in the coordinators' folder.
+
+        Args:
+            person: The person.
+            contact: Her storage account.
+
+        Raises:
+            CloudStoreError: When the storage does not keep the file.
+        """
+        self._sharing.write_contact_file(person, contact)
 
     def remove_access(self, folder: str, access: FolderAccess) -> bool:
         """Remove one access to a folder, where the storage lets PACHA remove it.

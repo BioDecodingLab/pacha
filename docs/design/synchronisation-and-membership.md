@@ -185,6 +185,7 @@ Each port of `ports.py` has one adapter in `src/pacha/synchronisation/adapters/`
 | `StorageProviderPort`, on Google Drive and OneDrive | `WebAccounts` serves `signed_in_account`, `forget_account`, `places_for`, `shared_folders`, `access_reach` and `connection_state`, as [the section on the sign-in](#rclone-signs-a-person-in-to-google-drive-and-onedrive) says, `check_client`, as [the section on the client](#pacha-asks-a-storage-about-the-client-before-anybody-signs-in) says, and `sharing_lock_of`, as [the section on the founding](#how-founding-an-organisation-works) says. `SystemBrowser` opens the page: through `xdg-open` on Linux and Python's `webbrowser` on Windows and macOS. | `SignInWorld` in `tests/support/web_sign_in.py` plays rclone, the person at her browser and each storage's API | [D-264](../decisions.md#phase-2-requirements-september-to-november-2026), [D-1051](../decisions.md#technology-of-the-modules) |
 | `StorageProviderPort`, for the first exchange | `size_to_receive` and `time_to_receive` read the store's listing and rclone's `core/stats` through `FirstDownload` in `adapters/first_download.py`. | `ScriptedStorage` gives the size and the time that a test sets | [D-596](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `StorageProviderPort`, for the access check | `accesses_of`, `remove_access`, `remove_from_drive`, `lock_sharing`, `share_folder` and `add_drive_member` reach a web storage through [the storage's own API](#pacha-reads-and-changes-a-folders-accesses-through-each-storages-api). On a network drive, `DrivePermissions` in `adapters/folder_access.py` reads and clears the folder's permission for everyone else. | `ScriptedStorage` scripts the accesses of each folder, those it keeps and the folders whose «editors can share» is on. `FakeGoogleDrive` and `FakeOneDrive` in `tests/support/web_accesses.py` play each storage's API | [D-595](../decisions.md#phase-2-requirements-september-to-november-2026), [D-812](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| `StorageProviderPort`, for the check of new keys | `account_that_wrote` names the account that wrote the bytes which this computer holds, and None when the storage names none or holds other bytes. `adapters/file_writers.py` asks Google Drive for the file's MD5 and last writer, and Microsoft Graph for its quickXorHash and last writer; a network drive names nobody. | `NamedWriters` names the account of each computer's key, stays silent, or answers without describing a file | [D-954](../decisions.md#records-and-trust), [D-1114](../decisions.md#how-the-coding-runs) |
 | `ProviderHashes` | `RcloneHashes` in `adapters/provider_hashes.py` reads the storage's hashes through rclone's «fsinfo», «list» and «stat» with the option «showHash». The running core's `SignedInStore` serves this port too, routing each path as it routes files. | `StoreHashes` in `tests/support/media_upload.py` | [D-584](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `NetworkDrives` | `SystemNetworkDrives` reads the network mounts of Linux in `/proc/self/mounts` (NFS, SMB, AFS, Ceph, SSHFS), of macOS in `mount` (SMB, NFS, AFP, WebDAV), and the network drives of Windows through PowerShell. The variable `PACHA_NETWORK_DRIVES` names a test's folders instead. | `FakeNetworkDrives` in `tests/support/network_drive.py` | [D-812](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | `NotaryPort`, `TimeStampAuthority`, `StampChecker` | `NotaryList` asks the notaries of `PACHA_NOTARIES` in order until two stamp, and asks each notary at most once in 15 seconds. `Rfc3161Notary` sends the fingerprint itself for stamping and checks the answer with rfc3161-client, and `Rfc3161StampChecker` checks an arriving file's stamps against each notary's root, without a nonce, and reads the time from each stamp. | `FakeNotary`, `FakeStampChecker` | [D-371](../decisions.md#records-and-trust), [D-597](../decisions.md#phase-2-requirements-september-to-november-2026), [D-599](../decisions.md#phase-2-requirements-september-to-november-2026) |
@@ -755,11 +756,39 @@ On a network drive, a coordinator confirms each sign-up herself, since a drive p
 | What her record changes | The bus hands on the `Person` record alone, as a waiting record without an arrival or a verdict. No other record of the file applies before the countersignature. | UC-10 V6.2 applies the records of a file once its key is trusted. |
 | A sign-up that stands no more | At the end of each exchange, `Exchange` takes back the row of a sign-up whose key a coordinator refused or whose person a second key claims. | The rows must equal those of a computer that never showed her ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 
+At the end of each complete exchange, `KeyCheck` in `key_check.py` answers the new keys that wait on a coordinator's computer. The check runs while that computer's own key counts, and the answers go up in the same exchange. A key keeps its first answer, whoever uploads its file later. The following table gives the verdict for each case ([D-954](../decisions.md#records-and-trust), [D-1114](../decisions.md#how-the-coding-runs)):
+
+| Storage | What the check finds | Verdict |
+| --- | --- | --- |
+| Web | The contact of the person wrote one of the files that register the key. | Countersign (UC-44 main.4) |
+| Web | Nobody recorded the person, and `MemberContacts` finds the account of the shared folder that matches the fingerprint in her shared file ([D-933](../decisions.md#records-and-trust)). Once that account proves to be the writer, the check writes it into her file in the coordinators' folder. | Judged by that account (UC-44 E2) |
+| Web | The storage names the writer of every copy, and none is her contact. | Refuse (UC-44 E15) |
+| Web | The storage is silent, names no writer or holds other bytes, or no account matches her fingerprint. | Wait for the next exchange |
+| Network drive | A person's first key, and a counted role that a coordinator gave to her sign-up ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026)). | Countersign (UC-44 E3) |
+| Network drive | Any other key. A role that came with a coordinator's own record of the person confirms no sign-up. | Wait |
+
+An account that is already the contact of one person never becomes the contact of another, so that key waits. The rows name the contact of each known person. The files of the coordinators' folder name the contact of each newcomer, whose row comes only with her countersignature. The check writes a newcomer's contact only after that account wrote her registration, because any member can compute the fingerprint of an address that he knows. An address written sooner could keep its real owner out.
+
+A storage that falls silent ends the questions of that exchange, since rclone may try each one for minutes while the window waits ([D-379](../decisions.md#phase-2-requirements-september-to-november-2026)). When the store fell silent before the check began, the check asks it nothing. A silence during the reading of the person files is the exception: the check then asks one question. `is_silence` in `store_silence.py` decides which errors count as a silence. A storage that answers without describing one file raises `StorageTellsNothingError`, which leaves that key waiting and stops no other.
+
+After an exchange that stopped or never reached the store, the check answers no key, because the answer of another coordinator's computer may be missing. The check still gives the notices this computer's earlier answers that no exchange has read back yet. A refused key is therefore never announced as a new computer (UC-44 E15), and a newcomer whose key got its countersignature stays a member who awaits a role (UC-44 E2.4). The check asks for the contacts of earlier newcomers before it judges a new key, so that a silence about the new key hides none of them.
+
+The tables `countersignature` and `registration_rejection` keep those answers, and their rows outlive a replay. The outbox lets a record go once its file went up, so no replay could give the row again until an exchange reads the file back. An exchange can stop in that time and replay, for example when PACHA takes back the role that a coordinator just gave, because the store is full (UC-10 E3). The row of an answer leaves when PACHA takes its record back, when the record does not count, or when its file leaves the history (UC-10 E14.2). `given_answers.py` holds these rules.
+
+A completed exchange has received every file that the store lists. An answer that neither arrived nor waits then lay in a file that somebody deleted or edited before this computer read it back. This computer kept no copy of that file, so no repair brings it back unless another computer read it (UC-10 E13, E14). `KeyCheck` therefore gives the key the same answer again in a new record, with the same reason for a refusal. The check does not judge the key anew, because it could countersign a key that a coordinator refused herself. A file that comes back later gives the key the same answer twice, which changes nothing.
+
+A lost answer is not given again once another coordinator's computer countersigned the key, because its registration no longer waits here. The key then counts, even when the lost answer refused it. A coordinator who still distrusts the key revokes it (UC-36 V4.1).
+
+The refusal record names the check that failed and no account ([D-770](../decisions.md#records-and-trust)). `RefusedKeyNotices` in `waiting_keys.py` therefore asks the storage for the writer on each coordinator's computer, once for each refusal. The refused computer tells its person that a coordinator must check it.
+
 The following parts wait for other tasks:
 
-- The countersignature of a confirmed newcomer's key on a network drive waits for task S-STAMP-KEYS, which reads `waiting_sign_ups`. The steps of UC-44 E3 that need it stay pending.
-- The check before a countersignature (`RegistrationProof`) needs the store to name the account that wrote a file, which no adapter reads yet, so no computer countersigns by itself. The scenarios of UC-10 V6 and E15 stay pending for it.
+- A later key on a network drive waits for task S-NET-KEYS (#1154), which proves it with the PACHA password of its person. UC-10 V6 and E15 and UC-44 V4 and E15 stay pending at that step.
 - UC-10 E30 waits for a binding of the coordinator's new laptop; its commands exist. Only founders have spare keys, since no command makes one for a later coordinator.
+
+On OneDrive, the key of a person whom nobody recorded waits for the computer of the folder's owner. Graph gives the whole list of accesses to the owner alone, so another coordinator's computer finds no account that matches her fingerprint. A key whose writer Graph names without an address waits for that computer too, because PACHA reads the address from the same list.
+
+One case stays open on Google Drive, which allows two files of one name in a folder. `operations/stat` of rclone then describes one of them. A member who uploads an identical copy of a registration under its name could make Drive name him as its writer, and the check could then refuse an honest key. The person then registers a new key (UC-10 E15). No test shows this case, because it needs a real account.
 
 ## How a key is revoked and a new computer registered
 
@@ -1026,6 +1055,8 @@ The following table gives each record's body and the rows its handler writes. Ea
 | `Person` | The person and her organisation, then only what the act gives or changes: display name, language, specialties, status. An empty field leaves the attribute as it is. | `person`, without her full name and contact |
 | `RoleGrant` | The person, the role, the start and end of the grant, a specialist's two time limits and, in a record that ends the grant, the instant of the removal. | `role_grant`; a record that supersedes a grant and carries a removal withdraws it. The people view and `MembershipRows.roles_in_force` decide whether a role counts by the kernel's `role_grant_at` at the trusted time (Withdrawn from the removal, Expired after the last instant, Granted otherwise), never by the stored `state` that `MembershipRows._grants_of` restores ([D-278](../decisions.md#phase-2-requirements-september-to-november-2026), [D-371](../decisions.md#records-and-trust)). |
 | `ComputerKeyRegistration` | The person, her computer, the key's fingerprint and its public key. | `computer_key` |
+| `Countersignature` | The person, her new key's fingerprint and public key, and the coordinator's key that countersigns it. A spare key adds its signature ([D-1004](../decisions.md#phase-2-requirements-september-to-november-2026)). | `countersignature` |
+| `RegistrationRejection` | The person whom the registration names, the refused key's fingerprint, the coordinator's key that refuses it and the reason. | `registration_rejection` |
 | `ClientRecord` | The organisation and the new client. | `client_record`, `storage_client` |
 
 The thirteen queries of the founding screens read four sources. They write no record and nothing in the module's file, and one of them, `get_storage_account`, keeps the client's secret in the secure store. The following table names them:
@@ -1287,17 +1318,17 @@ For E3, Rut, another coordinator, founds an organisation of her own on a network
 |---|---|
 | Q-S7-WORLD | Main flow and V7, in `uc_44_invited.py`. Each runs until its first pending step, listed below. |
 | Q-S7-JOIN | V4, V5 and V6, in `uc_44_join.py`. Iván, a coordinator, founds «Red Bosque Seco» over the same store, and a person's computer runs one core for each organisation, over one secure store. |
-| Q-S7-REFUSE | E2, E3 and E15, in `uc_44_refusals.py`. Each runs until its first pending step, listed below. |
+| Q-S7-REFUSE | E2, E3 and E15, in `uc_44_refusals.py`. E2 and E3 pass every step, and E15 runs until its first step on a network drive. |
 | Q-S7-FOLDERS | E5 and E12, in `uc_44_folders.py`, which pass every step; `tests/support/sign_up_queries.py` writes the forged folder and the look-alike's folder. PACHA names the forged folder as failing its check and the look-alike's among the folders that hold a founding record, and opens neither ([D-268](../decisions.md#phase-2-requirements-september-to-november-2026), [D-772](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | Q-S7-NAMES | E13, in `uc_44_names.py`, where Celia records the second annotator first and the world's `WorldExchange` stamps a computer's file at its clock's instant, so only the record series puts the first annotator's name first. Each annotator's computer reads a copy of the store from before both sign-ups, so E6 stops neither name. |
 | SW2, in `uc_44_access.py` | V3, E4, E10, E11 and E14 pass every step: no join code, an account that nobody invited, a refused access and a cut code. In E14 her sign-in ends without an answer, `get_access_reach` tells her that the client may be full, and the coordinators' home warns at the 80th and at the 100th place. |
 | SW2, in `uc_44_form.py` | E6 and V2 pass every step. In E6 a full name is empty and a display name is in use, and in V2 a person withdraws or declines the commitment. |
 | SW2, in `uc_44_logins.py` | E7 passes every step. Iván founds «Red Bosque Seco» on OneDrive, and Alba, an annotator, tries it under her own login and then under a second one, since a login holds one storage account (UC-46 E13). |
-| SW2, in `uc_44_coordinator.py` | Eva, whom Celia invited as a coordinator, receives the three folders under PACHA's own lock. V8 pends at the check of who wrote her registration. |
+| SW2, in `uc_44_coordinator.py` | Eva, whom Celia invited as a coordinator, receives the three folders under PACHA's own lock. V8 passes every step. |
 
 No part binds E1, a store written by a newer PACHA, so E1 reports pending. Its steps need the download of the newer version and its install at the next start, and no task on the board writes the binding. `uc_44_checks.py` holds the readings that several parts share.
 
-Some steps of the main flow, V4 to V6, V8, E2, E3 and E15 stay pending. Merged code does not make their claim, or this binding does not arrange what the claim needs. With every wait lifted, every bound scenario but two passes its other steps. V4 fails at its last When step, where Lidia adds a second laptop on a network drive. E15 fails at its When step on the network drive, because its handler only waits and calls no `reject_key_registration`, which the step's row names.
+Some steps of the main flow, V4 to V6 and E15 stay pending. Merged code does not make their claim, or this binding does not arrange what the claim needs. V4 and E15 also hold a When step on a network drive whose handler only waits for task S-NET-KEYS (#1154).
 
 The following table names what each pending step waits for:
 
@@ -1307,15 +1338,11 @@ The following table names what each pending step waits for:
 | The two sentences on the log of record files, and the sentence on what other members read (main) | A step that reads the window. The component test of the [sign-up screens](../screens/sign-up.md) proves them, and no operation of the core carries these texts. |
 | Google's warning for a client that Google has not verified (main) | A Google test account (choice 6 of the test strategy). No fake plays Google's consent screen. |
 | Her review batch arrives at the first synchronisation (V4) | The first exchange of a computer that a member adds, which `register_computer_key` does not run; no task on the board builds it. |
-| Celia's computer checks who wrote a registration (main, V8, E2, E15), and Óscar's computer checks who wrote Nuria's (V4) | P3 of `countersign_key_registration`: the writer must be the contact in the coordinators' folder. No merged code checks it, and no task on the board builds it. |
-| Celia's computer writes the account of a sign-up into the person file of the one who signs up, in the coordinators' folder (E2) | A coordinator's computer that writes that file on receiving a sign-up (UC-44 main.3). Only `create_person` writes it, and no task on the board builds the rest. |
-| No computer stamps a key while its sign-up on a network drive waits (E3) | The rule of [D-1003](../decisions.md#phase-2-requirements-september-to-november-2026): a coordinator's computer stamps a first sign-up there only once a coordinator confirms her. No merged code makes the rule. |
-| Every coordinator hears of a rejected registration, with the person, the account and the computer (E15) | A notice of the Desktop shell for a `RegistrationRejection` record (UC-44 E15.1). No merged reaction lists one, and task S-KEY-NOTICE (#863) leaves a refused key out. |
 | The coordinators' folder and the third folder stay closed to him (main) | A step that opens a restricted field to experts and specialists. The store holds the third folder only from then on, and no step of the main flow opens one. |
-| The second laptop on a network drive and its stamp (V4), and Bruno's key under Lidia's record, which Rut's computer refuses (E15) | `register_computer_key` on a network drive, which finds nobody while no record keeps her PACHA user name, and its proof of her PACHA password ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026)). No task on the board builds either. |
+| The second laptop on a network drive and its stamp (V4), and Bruno's key under Lidia's record, which Rut's computer refuses (E15) | Task S-NET-KEYS (#1154), the answer to a later key on a network drive, which only the proof of her PACHA password gives ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | The switch that names the organisation she works in (V5, V6) | Task SH-ORGS (#545), which runs a core for each organisation of a computer, and task W-SWITCH (#546), the switch itself. |
 
-The main flow therefore pends at its first Then step. V7 passes every step. V4 passes the third folder on Nuria's new laptop and pends where Óscar's computer checks who wrote her registration. V5 and V6 pass every step before the switch, their last. V8 passes Eva's sign-up, the check of her disk, her role, her three folders and PACHA's own lock on them, and pends where Celia's computer checks who wrote her registration.
+The main flow therefore pends at its first Then step. V7 passes every step. V4 passes Óscar's check of who wrote Nuria's registration and pends where her review batch arrives. V5 and V6 pass every step before the switch, their last. V8, E2 and E3 pass every step, and E15 passes every step before the network drive.
 
 `uc_44_restricted.py` proves the lock ([D-880](../decisions.md#phase-2-requirements-september-to-november-2026)). A When step keeps a record of each restricted folder that the person's role opens on her laptop. The Then step finds both texts with the key, finds neither in the raw bytes of any file of the data folder, and sees Python's own `sqlite3` refuse every file.
 
@@ -1325,7 +1352,7 @@ In every flow, a person who signs up for the first time opens the form on a comp
 - Hugo's computer in E15, where he registers a key under Nuria's record.
 - The computer of another member, which the steps of the main flow, V4, E2 and E15 read to check what the other computers trust.
 
-E2 passes the step where Teo's PACHA copies the shared folder, and pends where Celia's computer writes his account into his person file in the coordinators' folder. E3 runs Bruno's sign-up in Lidia's name, its removal and Lidia's own sign-up, then pends at the step where no computer stamps her key. E15 pends where Celia's computer finds Hugo's account, after Hugo's computer registers a key under Nuria's record and Celia's computer rejects it.
+E2 and E3 pass every step. E15 passes every step on the web storage: Celia's computer finds Hugo's account behind a key of Nuria's record and rejects the key. E15 pends where Bruno registers a key under Lidia's record on a network drive.
 
 The following points of the bindings of V8, E2, E3 and E15 are the binding's own:
 
@@ -1494,7 +1521,7 @@ The following points are decided beyond the design:
 | Stopped halfway | An exchange whose connection breaks after the storage answered about the shared folder logs «stopped», which the status shows as `StoppedHalfway`. The next clock exchange then sends what waits at once, as after «unreachable». | UC-10 E2.1 says that the exchange stopped, and the store was reached. |
 | Modules told of a judged file | An exchange catches the modules up after it judged a file, even one that adds no record. | A reused identifier or an earlier copy changes the arrival order without a new record, and the coordinators must hear of it (UC-10 E17.2, C52 of [D-1079](../decisions.md#phase-4-architecture-and-tactical-design-10-november-2026)). |
 
-The scenarios of UC-10 V2, E1, E2, E3, E8, E9, E10, E12, E13, E14, E17, E18, E19, E21, E23, E27 and E29 pass. The following flows of the queries' issue run until a step that reports pending, with what it waits for:
+The scenarios of UC-10 V2, E1, E2, E3, E8, E9, E10, E12, E13, E14, E17, E18, E19, E21, E23, E27, E28 and E29 pass. The following flows of the queries' issue run until a step that reports pending, with what it waits for:
 
 | Flow | Step that pends | What it waits for |
 |---|---|---|
@@ -1503,7 +1530,6 @@ The scenarios of UC-10 V2, E1, E2, E3, E8, E9, E10, E12, E13, E14, E17, E18, E19
 | E16 | «in 2027 Certum ends its free service …» | Task S24 (#559), which dates each row of the notary list ([D-599](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | E22 | «the coordinators opened a restricted field …» | A binding over `restrict_observation_field`, which opens a restricted field to experts and specialists (UC-43 V5.1). |
 | E26 | The first step | An operation that corrects a person's full name, which the catalog does not hold, and a record of the current number of her person file. |
-| E28 | «Bruno, an annotator, signs in on a new laptop …» | The storage adapter naming the account that wrote a file, which a coordinator's computer reads before it countersigns a key by itself, as in V6. |
 
 ### Each coordinator's computer signs its day, and three silent days raise a notice
 
@@ -1777,6 +1803,7 @@ The check reads who can open each folder from the storage, read-only, through th
 | Access | Shared folder | Third folder | Coordinators' folder |
 |---|---|---|---|
 | A member whose roles open the folder ([D-354](../decisions.md#privacy-and-storage), [D-955](../decisions.md#privacy-and-storage)) | Kept, a member whom no grant names yet included, such as one recorded without a role (UC-36 main-create, V2) | Kept for a coordinator, an expert or a specialist | Kept for a coordinator |
+| A newcomer whose key a coordinator's computer countersigned, until her own record applies here (UC-44 E2.4). She may be a deleted person who signed up anew with the same account ([UC-36](../use-cases/UC-36.md) E13). | Kept, and the `MemberAwaitingRole` notice names her | Removed at once | Removed at once |
 | A member whose roles do not open the folder | Not possible, since every role opens it | Removed at once | Removed at once |
 | A person deleted or set inactive, once that act arrived and counts ([D-370](../decisions.md#records-and-trust), [D-769](../decisions.md#phase-2-requirements-september-to-november-2026)) | Removed at once | Removed at once | Removed at once |
 | An account of no member, a group or a member whose granted roles all ended (UC-36 Update) | Named in the alert until a coordinator removes it | Removed at once | Removed at once |
@@ -1819,6 +1846,7 @@ The following table gives each case in which a contact may be missing, and when 
 |---|---|
 | The store fails to list the coordinators' person files, or to give the file of a person whose contact this computer lacks. | The next exchange in which the store gives them. |
 | An exchange finds no connection, so it reads no person file. | The next exchange that reaches the store. |
+| The check of the new keys finds no contact for a newcomer whose key has its countersignature. | The next exchange that finds her contact or applies her record. |
 | A person's contact file is damaged, and this computer never held her contact. | A coordinator restores the file in the storage, since no operation of PACHA writes it again. A computer that already holds her contact keeps removing strangers meanwhile. |
 | The storage gives an account without its address, as OneDrive may. | A coordinator looks in the storage whose account it is, and removes the access there if no role explains it. |
 | This computer does not reach the coordinators' folder, or sees no person file there. rclone lists a denied folder as an empty one. | The first exchange in which this computer sees the files of the folder. |
@@ -1831,9 +1859,8 @@ The following points go beyond the design, which draws no message for the check:
 - A network drive reports only its permission for everyone else, since every computer reaches the drive through the office's network account ([D-812](../decisions.md#phase-2-requirements-september-to-november-2026)). An ended person's access to the drive therefore stays with the office that runs it. A Windows drive's access lists wait for a later task, so its check is logged and skipped.
 - No test ran against Google Drive, OneDrive or a real network server, which need test accounts that the agents do not hold (choice 6 of the test strategy).
 
-The check still takes a person of PACHA for a stranger in the following three cases. The arbiter decided them on 31 December 2026, and task S-ACCESS-KNOWN (#1209) builds the decision ([D-1114](../decisions.md#how-the-coding-runs)):
+The check still takes a person of PACHA for a stranger in the following two cases. The arbiter decided them on 31 December 2026, and task S-ACCESS-KNOWN (#1209) builds the decision ([D-1114](../decisions.md#how-the-coding-runs)):
 
-- A member without a contact file counts as no member. A coordinator's computer reads the contacts of the coordinators' folder, but nobody writes one there for a member who signed up without being recorded first ([D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). For example, Mía signs up on her own and Greta later makes her a coordinator. On a web storage, the check removes Mía's access to the coordinators' folder and records her address as it records a stranger's.
 - A contact file whose person has no row yet holds no removal back. For example, an exchange stops before Félix's record arrives, while his contact file is already in the store. The file waits for his row, and the check takes his account for a stranger's. The check cannot simply wait for such a file, because a `create_person` that failed between its two files leaves one for good.
 - An account of an erased person can read as a stranger's. The check knows the account from `access_to_withdraw`, which a computer fills only when it held her contact and empties once her last access is gone ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)). For example, Greta deletes Bea before Tania's new computer ever reads Bea's contact, and the storage still holds Bea's access to the third folder. Tania's check removes that access and records `bea@example.org` for good.
 

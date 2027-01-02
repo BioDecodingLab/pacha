@@ -15,11 +15,13 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pacha.shared_kernel.enumerations import StorageKind
+from pacha.shared_kernel.identifiers import StorageAccountId
 from pacha.synchronisation.adapters.named_folder_store import NamedFolderStore
 from pacha.synchronisation.folder_paths import LoneFolders, WholeFolder
 from pacha.synchronisation.ports import (
     ChangeList,
     CloudStoreError,
+    FileCopy,
     HashKind,
     ItemChange,
     ListingMark,
@@ -64,6 +66,7 @@ _CALLS: Final[Mapping[str, Callable[[_Store], object]]] = {
     "lock_sharing": lambda store: store.lock_sharing("coordinators"),
     "share_folder": lambda store: store.share_folder("coordinators", GRETA),
     "add_drive_member": lambda store: store.add_drive_member("coordinators", GRETA),
+    "account_that_wrote": lambda store: store.account_that_wrote(FileCopy(_FILE, _CONTENT)),
     "rclone_name": lambda store: store.rclone_name("shared"),
 }
 """One call of each method that names a folder or a file, by its method."""
@@ -83,7 +86,13 @@ def _mounted_at(path: str) -> MountedStore:
     drive = FakeCloudStore()
     drive.write_file(_FILE, _CONTENT)
     drive.make_folder("coordinators")
-    return MountedStore(drive, path, accesses={"coordinators": [LINK]}, listing_of=_ChangesOfFolder)
+    return MountedStore(
+        drive,
+        path,
+        accesses={"coordinators": [LINK]},
+        writers={_FILE: StorageAccountId("nuria@example.org")},
+        listing_of=_ChangesOfFolder,
+    )
 
 
 def test_a_drive_at_two_letters_gives_every_computer_one_name_for_a_file() -> None:

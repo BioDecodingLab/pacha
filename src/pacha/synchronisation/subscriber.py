@@ -25,6 +25,7 @@ from pacha.synchronisation import (
     answer_moves,
     card_changes,
     commitments,
+    given_answers,
     licences,
     records,
     transfer_restarts,
@@ -239,6 +240,9 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
         records.PERSON_REMOVAL: _handler(
             records.PersonRemovalBody, lambda rows, _record, body: rows.put_person_removal(body)
         ),
+        # The answers to the new computer keys keep their rows through a replay, so their
+        # handler also drops the row of an answer that does not count.
+        **given_answers.HANDLERS,
         records.COMPUTER_KEY_REVOCATION: KeyRevocationHandler,
         records.BLANKING_ACT: BlankingActHandler,
         # The records of Models and datasets that tell which weights each computer holds (S6 of
@@ -283,6 +287,8 @@ HANDLERS: Final[Mapping[str, AnyHandlerFactory[OwnFile]]] = MappingProxyType(
 # The table field_to_move stays out: the exchange clears a field once it copied the field's
 # answers, and a replay notes the field again. The table copied_answer stays out as well, since
 # its rows are the copies that this computer wrote, so a replay writes no copy twice.
+# The tables countersignature and registration_rejection stay out too: between the upload of an
+# answer's file and the exchange that reads it back, no replay could give the answer's row again.
 # The table access_to_withdraw stays out too: it keeps a contact that no record carries, and the
 # access check erases it once no access of that person is left.
 _DERIVED_TABLES: Final = (

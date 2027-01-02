@@ -46,13 +46,14 @@ from pacha.shared_kernel.values import Interval
 from pacha.shared_kernel.views import ComputerView, FieldView, OwnerFile
 from pacha.synchronisation import records
 from pacha.synchronisation.adapters.documents_folder import OsDocumentsFolder
-from pacha.synchronisation.exchange_sources import FolderList, NoExtraKeys, ThisComputersWaiting
+from pacha.synchronisation.exchange_sources import FolderList, NoExtraKeys
 from pacha.synchronisation.exchange_store import ArrivalHistory
 from pacha.synchronisation.key_trust import TrustedKeys
 from pacha.synchronisation.records import RecordMaker
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from pacha.synchronisation.unsent_answers import UnsentAnswerParts, UnsentAnswers
+from pacha.synchronisation.waiting_records import ThisComputersWaiting
 from tests.support.clock import FakeClock
 from tests.support.founding import SHARED
 from tests.support.key_registrations import keep_arrived_in_file

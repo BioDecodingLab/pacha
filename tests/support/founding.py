@@ -50,7 +50,7 @@ from pacha.synchronisation.adapters.organisation_folder import KeptOrganisationF
 from pacha.synchronisation.assignments import AssignmentsOfAPerson
 from pacha.synchronisation.changed_fields import FieldsOfAnExchange
 from pacha.synchronisation.domain import LocalSettings
-from pacha.synchronisation.exchange_sources import ExchangeRun, FolderList, ThisComputersWaiting
+from pacha.synchronisation.exchange_sources import ExchangeRun, FolderList
 from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.late_acts import UncountedAnswersSource
 from pacha.synchronisation.ports import StampChecker
@@ -59,6 +59,7 @@ from pacha.synchronisation.service import Collaborators, Synchronisation
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
 from pacha.synchronisation.waiting_keys import SignUpsToConfirm
+from pacha.synchronisation.waiting_records import ThisComputersWaiting
 from tests.support.bus import History
 from tests.support.clock import FakeClock
 from tests.support.secret_stores import FakeComputerKeyStore

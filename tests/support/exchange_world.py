@@ -78,8 +78,11 @@ from pacha.synchronisation.exchange_store import (
 from pacha.synchronisation.failed_uploads import FailedUploads, OutboxFailureReports
 from pacha.synchronisation.file_findings import FileFindings
 from pacha.synchronisation.incoming import ActJudgement, Incoming
+from pacha.synchronisation.key_answers import KeyAnswers
+from pacha.synchronisation.key_check import KeyCheck
 from pacha.synchronisation.key_trust import ChainHolders
 from pacha.synchronisation.listings import KeptListings
+from pacha.synchronisation.member_contacts import MemberContacts
 from pacha.synchronisation.misplaced_copies import CopyRemoval
 from pacha.synchronisation.outgoing import Outgoing
 from pacha.synchronisation.person_files import PersonFileReading
@@ -99,7 +102,7 @@ from pacha.synchronisation.shared_folder_watch import SharedFolderWatch
 from pacha.synchronisation.store_silence import StoreSilence
 from pacha.synchronisation.subscriber import SynchronisationSubscriber
 from pacha.synchronisation.tables import open_own_file
-from pacha.synchronisation.waiting_keys import WaitingKeyNotices
+from pacha.synchronisation.waiting_keys import RefusedKeyNotices, WaitingKeyNotices
 from pacha.synchronisation.witnesses import (
     CoordinatorRoles,
     NotaryWatch,
@@ -877,6 +880,24 @@ class World:  # pylint: disable=too-many-instance-attributes  # A test reaches e
             new_keys=None
             if notices is None
             else WaitingKeyNotices(own, clock=clock, notices=notices),
+            keys=None
+            if sharing is None
+            else KeyCheck(
+                own=own,
+                waiting=waiting,
+                this_key=key,
+                contacts=MemberContacts(own, cloud, sharing),
+                answers=KeyAnswers(
+                    own, signers=Signers(signer), outbox=outbox, bus=bus, clock=clock
+                ),
+                clock=clock,
+                stamps=FakeStampChecker(),
+            ),
+            refusals=None
+            if sharing is None or notices is None
+            else RefusedKeyNotices(
+                own, this_key=key, storage=sharing, clock=clock, notices=notices
+            ),
             copies=None
             if kinds is None
             else CopyRemoval(
