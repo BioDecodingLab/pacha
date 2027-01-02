@@ -52,6 +52,7 @@ def models_on(
             ),
             media_store=store,
             left_out=lambda _sequences: frozenset(),
+            camera_order=lambda _sequences: (),
             journals=folder / "journals",
             fields=fields or FakeRunFields(),
         )

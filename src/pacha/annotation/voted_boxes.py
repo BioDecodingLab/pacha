@@ -30,7 +30,6 @@ from pacha.annotation.consensus.box_vote import (
 )
 from pacha.annotation.consensus.cases import names_sensitive_species
 from pacha.annotation.consensus.evidence import FieldEvidence
-from pacha.annotation.consensus.matching import Frame, Rectangle
 from pacha.annotation.consensus.rule import (
     EXPERT_ROLES,
     PEOPLE_OF_ROLE,
@@ -42,6 +41,7 @@ from pacha.annotation.consensus.rule import (
 from pacha.annotation.consensus.whole_answers import BLANKS_OF_SEQUENCE, IS_WITHDRAWN
 from pacha.annotation.held_boxes import HeldBoxes, frame_of, rectangle_of
 from pacha.annotation.ports import ModelReads
+from pacha.shared_kernel.boxes import Frame, Rectangle
 from pacha.shared_kernel.dtos import BoxChange
 from pacha.shared_kernel.enumerations import AnswerKind, BoxChangeKind, FieldKind, Role, TrackOrigin
 from pacha.shared_kernel.files import to_column

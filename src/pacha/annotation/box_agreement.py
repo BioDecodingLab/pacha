@@ -31,7 +31,7 @@ from typing import Final
 
 import networkx as nx
 
-from pacha.annotation.consensus.matching import Rectangle, overlap
+from pacha.shared_kernel.boxes import Rectangle, overlap
 from pacha.shared_kernel.dtos import BatchBoxScore, BoxLeftOut
 from pacha.shared_kernel.enumerations import BoxLeftOutReason
 from pacha.shared_kernel.identifiers import BatchId, MediaId, PersonId, SequenceId, TrackId

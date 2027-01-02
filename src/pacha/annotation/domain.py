@@ -1203,8 +1203,8 @@ class JudgedProposal:
 def best_of_each_track(proposals: Iterable[JudgedProposal]) -> list[JudgedProposal]:
     """Keep the best proposal of each track and every proposal that lies on no track.
 
-    Without a tracker a model makes one proposal for each category it saw, and each may be
-    another animal, so none of them hides another (UC-06 main.1, D-500).
+    Each proposal on no track may be another animal, so none of them hides another (UC-06 main.1,
+    D-500).
 
     Args:
         proposals: The proposals of the current models.

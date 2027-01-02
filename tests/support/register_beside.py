@@ -17,20 +17,17 @@ from typing import Self
 
 from pacha.annotation.defaults import FieldRole
 from pacha.field_register.tables import StationRow
-from pacha.models.run_bodies import ProposalBody
 from pacha.shared_kernel.bus import Arrival
 from pacha.shared_kernel.dtos import NewStation
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
-    InferenceRunId,
     ModelId,
-    ObservationId,
     SequenceId,
     SpeciesId,
     SurveyId,
 )
-from pacha.shared_kernel.records import Record, decode_record, encode_record, make_record
+from pacha.shared_kernel.records import Record, decode_record, encode_record
 from pacha.shared_kernel.views import OwnerFile, StationView
 from tests.support.annotation import PartitionWorld
 from tests.support.answers import given_value
@@ -38,6 +35,7 @@ from tests.support.bus import arrival, stamp_at
 from tests.support.consensus import land_waiting, open_track, record_track, take_batch
 from tests.support.field_register import NEAR, RegisterWorld, new_deployment
 from tests.support.field_register_reactions import Placed, hand, ident, medium
+from tests.support.proposals import FoundAnimal
 from tests.support.rule_contract import RuleScene
 from tests.support.take import Scene
 
@@ -127,29 +125,12 @@ class RegisterBeside:
             code: The station's code.
             species: The species that the program proposes.
         """
-        world = self.rule.world
-        body = ProposalBody(
-            id=ObservationId(uuid.uuid4()),
-            sequence=self.sequences[code],
-            field=self.rule.field(FieldRole.SPECIES),
-            value=FieldValueId(species),
-            model_category="tigrillo",
-            classification_probability=0.9,
-            classification_timestamp=world.clock.now(),
-            proposed_by=ModelId(uuid.uuid4()),
-            inference_run=InferenceRunId(uuid.uuid4()),
-            boxes=(),
-            names_sensitive_species=0,
+        found = FoundAnimal(self.sequences[code], media=(), detector=ModelId(uuid.uuid4()))
+        species_field = self.rule.field(FieldRole.SPECIES)
+        guessed = found.proposal(
+            self.rule.world, species_field, FieldValueId(species), model=ModelId(uuid.uuid4())
         )
-        made = make_record(
-            world.clock,
-            record_type="Proposal",
-            version=1,
-            author=self.rule.coordinator,
-            key=world.key,
-            body=body.model_dump(mode="json"),
-        )
-        hand(self.register, made)
+        hand(self.register, guessed)
 
     def show_waiting(self) -> None:
         """Hand the register each record that Annotation wrote and that has not arrived yet."""

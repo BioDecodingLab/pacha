@@ -160,18 +160,21 @@ class LineMedia:
         own: OwnFile,
         store: Path,
         left_out: Callable[[Sequence[SequenceId]], Collection[MediaId]],
+        camera_order: Callable[[Sequence[SequenceId]], Sequence[MediaId]],
     ) -> None:
-        """Keep where the media are listed, where their copies lie and which no run reads.
+        """Keep where the media are listed, where their copies lie, and what Media says of them.
 
         Args:
             own: The module's own file.
             store: The folder of Media's local store (TC-11).
             left_out: The media of some sequences that no run reads, such as those in «Papelera»,
                 whose copies the store still holds (D-956).
+            camera_order: The media of some sequences in the order that their camera took them.
         """
         self._own = own
         self._store = store
         self._left_out = left_out
+        self._camera_order = camera_order
 
     def by_card(self, sequences: Iterable[SequenceId]) -> dict[CardId, list[LineMedium]]:
         """Give the media of some sequences under the card that each came from.
@@ -205,6 +208,7 @@ class LineMedia:
         found: list[tuple[LineMedium, CardId]] = []
         sequences = tuple(sequences)
         aside = set(self._left_out(sequences))
+        places = {medium: place for place, medium in enumerate(self._camera_order(sequences))}
         for sequence in sequences:
             rows = self._own.connection.execute(
                 "SELECT id, card, store_path FROM imported_medium WHERE sequence = ?"
@@ -213,13 +217,12 @@ class LineMedia:
             ).fetchall()
             for medium, card, store_path in rows:
                 path = joined(self._store, str(store_path))
+                identifier = MediaId(uuid.UUID(str(medium)))
                 # A cancelled import removes the copies of the files it took back, so only the
                 # media whose copy stays in the store are sent (UC-14 V15).
-                if path.is_file() and MediaId(uuid.UUID(str(medium))) not in aside:
-                    found.append(
-                        (
-                            LineMedium(MediaId(uuid.UUID(str(medium))), sequence, path),
-                            CardId(uuid.UUID(str(card))),
-                        )
-                    )
+                if path.is_file() and identifier not in aside:
+                    # A medium that Media's file lacks goes after the others, in path order.
+                    place = places.setdefault(identifier, len(places))
+                    sent = LineMedium(identifier, sequence, path, place)
+                    found.append((sent, CardId(uuid.UUID(str(card)))))
         return sorted(found, key=lambda item: str(item[0].path))

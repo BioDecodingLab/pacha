@@ -7,13 +7,14 @@ in ``tests/integration/annotation/test_model_view_reads.py``.
 
 import datetime as dt
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from pacha.annotation.consulting import MediumDescription
+from pacha.annotation.shown_boxes import RememberedThresholds
 from pacha.shared_kernel.enumerations import BoxKind, FileState, ReviewReason
 from pacha.shared_kernel.identifiers import InferenceRunId, MediaId, ModelId, PersonId, TrackId
 from pacha.shared_kernel.model_results import RunSettings
@@ -559,3 +560,32 @@ def test_the_view_of_a_sequence_shows_a_faint_box_of_the_coordinators_recompute_
         view = scene.world.service.get_sequence_view(scene.coordinator, sequence)
 
     assert [(len(each.boxes), len(each.tracks)) for each in view.media] == [(shown, shown)]
+
+
+class _CountedReads:
+    """Counts the questions that reach the file of Models and datasets."""
+
+    def __init__(self) -> None:
+        self.asked: list[object] = []
+
+    def run_settings(self, runs: Iterable[InferenceRunId]) -> dict[InferenceRunId, RunSettings]:
+        self.asked.append(frozenset(runs))
+        return {}
+
+    def detection_threshold_at(self, detector: ModelId, at: dt.datetime | None) -> float | None:
+        self.asked.append((detector, at))
+        return 0.5
+
+
+def test_one_query_over_many_sequences_asks_for_a_run_and_a_threshold_once() -> None:
+    reads = _CountedReads()
+    remembered = RememberedThresholds(reads)
+    run, later = InferenceRunId(uuid.uuid4()), InferenceRunId(uuid.uuid4())
+
+    for _ in range(3):
+        assert remembered.run_settings([run]) == {}
+        assert remembered.detection_threshold_at(_DETECTOR, None) == 0.5
+    remembered.run_settings([run, later])
+    remembered.detection_threshold_at(_DETECTOR, _LATE)
+
+    assert reads.asked == [{run}, (_DETECTOR, None), {later}, (_DETECTOR, _LATE)]

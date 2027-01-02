@@ -23,11 +23,15 @@ and the other messages to and from the models worker, `adapters.py` holds
 `classification.py` runs the current detector, and the classifiers that name the
 animals in its boxes, over a card's sequences right after its import
 ([D-833][d-833]). The same file holds the line that serves the runs of a person,
-whose pure rules live in `runs.py`. Seven files serve that line:
+whose pure rules live in `runs.py`.
+
+Nine files serve that line:
 `run_models.py` gives the models that a run holds, the classifiers of its sheet
 and the proposals that it records, `run_fields.py` reads from Annotation the
 fields whose models run and the values of animals and of sensitive species,
-`line_runs.py` holds a run as the line keeps it in memory, `run_tasks.py` shows
+`line_runs.py` holds a run as the line keeps it in memory, `joined_boxes.py`
+joins the boxes of a sequence into tracks, `found_tracks.py` names each track,
+`run_tasks.py` shows
 each run in the list of background work, `waiting_sequences.py` reads the
 sequences that wait for a run and their media, `stored_runs.py` saves the
 records of runs and reads back the latest one of each, and `run_journal.py`
@@ -35,6 +39,7 @@ keeps the results of each run at work for a retry after a power cut.
 `owed_work.py` serves the runs, the filled boxes and the reference photos: it
 keeps a refused write from repeating a job or a signed record, and a missing
 model or worker from repeating a line of the log.
+
 Five more files store
 the weights of each model ([S6 and S12 of D-1061][d-1061]): `model_source.py`
 and `local_models.py` serve the source of models and the folders where each model
@@ -45,6 +50,7 @@ the preview and the proposals of fixes, `version_reads.py` and
 `version_reports.py` read and build the reports of versions, `result_reads.py`
 and `results.py` read what the runs left for a card, and `scope_facts.py` holds
 the facts that only the other modules' views count.
+
 Four more files answer the queries of the screens of inference runs:
 `run_reads.py` reads the runs, `report_rules.py` holds the pure rules,
 `run_reports.py` builds the lists and `run_plans.py` plans a run.

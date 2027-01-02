@@ -488,6 +488,7 @@ def _line_ports(
         model_files=fakes.line_files,
         media_store=folder / "store",
         left_out=lambda _sequences: frozenset(),
+        camera_order=lambda _sequences: (),
         journals=folder / "journals",
         fields=fakes.run_fields,
     )

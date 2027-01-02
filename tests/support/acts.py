@@ -30,7 +30,7 @@ from pacha.field_register import records as field_records
 from pacha.media import domain as media
 from pacha.media import records as media_records
 from pacha.media.tables import CardMediumRow, MediaRow, SequenceRow
-from pacha.models.run_bodies import InferenceRunBody
+from pacha.models.run_bodies import InferenceRunBody, ProposedMarkBody
 from pacha.shared_kernel.enumerations import (
     AnswerGranularity,
     AnswerKind,
@@ -479,6 +479,18 @@ ACTS: Final[Mapping[str, Act]] = MappingProxyType(
             "NotPublicMark",
             ("record_sequence_answers", "record_answer"),
             lambda _author: _mark().body(),
+        ),
+        # The save that closes a run marks each photo on which the detector found a person (D-966).
+        "marks a photo not public for a run": Act(
+            "NotPublicMark",
+            ("recompute_proposals", "record_hpc_inference_run", "start_inference_run"),
+            lambda _author: json.loads(
+                ProposedMarkBody(
+                    medium=MediaId(uuid.uuid4()),
+                    set_by=ObservationId(uuid.uuid4()),
+                    inference_run=InferenceRunId(uuid.uuid4()),
+                ).model_dump_json()
+            ),
         ),
         "lifts a mark": Act(
             "NotPublicMark",

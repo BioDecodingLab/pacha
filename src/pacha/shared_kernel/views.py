@@ -30,6 +30,7 @@ from functools import cache
 from itertools import groupby
 from operator import itemgetter
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 from typing import Final, Self, cast
 from uuid import UUID
 
@@ -129,6 +130,7 @@ from pacha.shared_kernel.enumerations import (
     TaskKind,
     TaskState,
     TaxonRank,
+    TrackKind,
     TrainingAnswer,
     VisitAction,
 )
@@ -260,6 +262,15 @@ _BYTES_PER_MEGABYTE: Final = 1_000_000
 
 _ACCEPTED_FILE: Final = "accepted"
 """The text of Synchronisation's file state for a file that passed the arrival check (D-581)."""
+
+KIND_OF_TERM: Final = MappingProxyType(
+    {"animal": TrackKind.ANIMAL, "human": TrackKind.PERSON, "vehicle": TrackKind.VEHICLE}
+)
+"""The Camtrap DP terms of the observation type that name a kind of track (D-083).
+
+The blank's term names none, since a blank sequence holds no track.
+"""
+
 _WAITING_FILE: Final = ("waiting for stamps", "waiting for key", "waiting for act")
 """The texts of Synchronisation's states for a file that waits (UC-10 E11, V6, V7.5)."""
 
@@ -3256,6 +3267,29 @@ class FieldValueView(ReadOnlyView):
         )
         return {FieldValueId(UUID(str(row[0]))) for row in rows}
 
+    def kinds_among(self, values: set[FieldValueId]) -> dict[FieldValueId, TrackKind]:
+        """Tell which values stand for an animal, a person or a vehicle, by their Camtrap DP term.
+
+        Models and datasets reads it to give each track of its detector the kind that the
+        detector's category stands for (D-468).
+
+        Args:
+            values: The values to look up.
+
+        Returns:
+            The kind of each value whose term names one; the others are left out.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id", "camtrap_term" FROM "field_value"'
+            ' WHERE "id" IN (SELECT "value" FROM json_each(?))',
+            (identifier_list(values),),
+        )
+        return {
+            FieldValueId(UUID(str(value))): KIND_OF_TERM[str(term)]
+            for value, term in rows
+            if term in KIND_OF_TERM
+        }
+
 
 # The rows that count of each field whose state some exchanges changed together, one per track for a
 # field per animal. A field that left a state and returned to it over them changed nothing that the
@@ -4022,6 +4056,25 @@ class MediaView(ReadOnlyView):
             'SELECT "id" FROM "card_medium" WHERE "sequence" = ?'
             ' ORDER BY "timestamp", "file_name", "id"',
             (str(sequence),),
+        )
+        return tuple(MediaId(UUID(str(row[0]))) for row in rows)
+
+    def camera_order(self, sequences: collections.abc.Sequence[SequenceId]) -> tuple[MediaId, ...]:
+        """Give the media of several sequences with one read, in the order of ``media_order``.
+
+        A run after an import may hold thousands of sequences, and each read opens Media's file.
+
+        Args:
+            sequences: The sequences.
+
+        Returns:
+            Their media, first taken first; those of a sequence that Media's file lacks are left
+            out.
+        """
+        rows = self._owner_file.rows(
+            'SELECT "id" FROM "card_medium" WHERE "sequence" IN (SELECT "value" FROM json_each(?))'
+            ' ORDER BY "timestamp", "file_name", "id"',
+            (identifier_list(sequences),),
         )
         return tuple(MediaId(UUID(str(row[0]))) for row in rows)
 

@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Final, NewType
 
-from pacha.annotation.consensus.matching import Frame, Rectangle, overlap
 from pacha.annotation.consensus.rule import Points
+from pacha.shared_kernel.boxes import Frame, Rectangle, overlap
 from pacha.shared_kernel.identifiers import PersonId
 
 LearnedWeight = NewType("LearnedWeight", int)

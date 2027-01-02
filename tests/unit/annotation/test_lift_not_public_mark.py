@@ -399,6 +399,23 @@ def test_the_handler_takes_its_reader_of_the_coordinators_from_its_caller() -> N
     assert reader.default is inspect.Parameter.empty
 
 
+def test_a_lift_holds_against_the_proposal_of_its_mark_and_a_later_proposal_marks_again(
+    marked: MarkScene,
+) -> None:
+    lifted = marked.marks[0]
+    medium = str(lifted.body["medium"])
+    unlifted = "SELECT id FROM not_public_mark WHERE medium = ? AND lifted_by IS NULL"
+    marked.lift()
+
+    marked.world.arrive(lifted)
+    after_the_same = marked.world.rows(unlifted, medium)
+    later = proposal_mark(marked.world, MediaId(uuid.UUID(medium)), marked.scene.expert)
+    marked.world.arrive(later)
+
+    assert after_the_same == []
+    assert marked.world.rows(unlifted, medium) == [(str(later.identifier),)]
+
+
 def test_a_lift_that_arrives_before_the_mark_lifts_it_when_the_mark_arrives(
     tmp_path: Path,
 ) -> None:

@@ -18,11 +18,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Self
 
-from pacha.annotation.prioritising import DEFAULT_DETECTION_THRESHOLD
 from pacha.shared_kernel.dtos import ExclusionCount, PrioritisationScope, RankedSequence
 from pacha.shared_kernel.enumerations import RankingExclusionReason, Role
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import DeploymentId, ModelId, PersonId, SequenceId
+from pacha.shared_kernel.model_results import DEFAULT_DETECTION_THRESHOLD
 from tests.contracts.operations.contract import Call, Clause
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_models import a_model

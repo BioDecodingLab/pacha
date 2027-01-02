@@ -50,6 +50,7 @@ def test_an_imported_cards_sequences_get_the_detectors_proposals(tmp_path: Path)
             model_files=files,
             media_store=store,
             left_out=lambda _sequences: frozenset(),
+            camera_order=lambda _sequences: (),
             journals=tmp_path / "journals",
             fields=FakeRunFields(),
         )

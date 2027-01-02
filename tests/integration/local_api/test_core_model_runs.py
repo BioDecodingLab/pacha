@@ -9,6 +9,7 @@ The last tests plan, start and report a run as the window does, with the speed t
 measures (UC-33 main.2, UC-40).
 """
 
+import ast
 import dataclasses
 import datetime as dt
 import json
@@ -49,18 +50,35 @@ from pacha.models.local_models import (
     DESCRIPTION_FILE,
     FILLING_FOLDER,
     MODELS_FOLDER,
+    ModelFolders,
     StoredDescription,
 )
+from pacha.models.model_reader import ModelDescription
 from pacha.models.ports import WorkerJobError
 from pacha.models.subscriber import ModelsSubscriber
 from pacha.models.tables import open_own_file
 from pacha.models.timings import NO_PHOTOS
 from pacha.models.worker_messages import Detected, DetectedBox, JobKind, JobSheet, RunSettings
-from pacha.shared_kernel.bus import RecordBus
+from pacha.shared_kernel.bus import ArrivedRecords, RecordBus
 from pacha.shared_kernel.dtos import Box
-from pacha.shared_kernel.enumerations import FileState, Role, TaskKind, TaskState
+from pacha.shared_kernel.enumerations import (
+    AnswerGranularity,
+    FieldKind,
+    FieldReaders,
+    FileState,
+    LevelOfMeasurement,
+    Role,
+    TaskKind,
+    TaskState,
+)
 from pacha.shared_kernel.files import Module, OwnFile
-from pacha.shared_kernel.identifiers import ComputerKeyId, OrganisationId, PersonId
+from pacha.shared_kernel.identifiers import (
+    ComputerKeyId,
+    ModelId,
+    ObservationFieldId,
+    OrganisationId,
+    PersonId,
+)
 from pacha.shared_kernel.records import Record, make_record
 from pacha.shared_kernel.services import OUTBOX_FILE, OneFolder, RecordOutbox
 from pacha.shared_kernel.work import ThreadApart
@@ -68,14 +86,16 @@ from pacha.synchronisation.adapters import ADAPTERS
 from pacha.synchronisation.adapters.rclone import RcloneStorageProvider
 from pacha.synchronisation.automatic import AutomaticExchanges
 from tests.support.annotation import SHARED_FOLDER
-from tests.support.bus import History, Waiting
+from tests.support.bus import History, Waiting, arrival
 from tests.support.classification import (
+    ANIMAL,
     CATEGORIES,
     DETECTOR,
     ImportedCard,
     add_current_detector,
     card_records,
 )
+from tests.support.classifiers import tiny_classifier
 from tests.support.clock import FakeClock
 from tests.support.detectors import TINY_INPUT, place_tiny_detector, tiny_detector, uniform_photo
 from tests.support.following import box_record, photo_record, tiny_tracker
@@ -115,11 +135,13 @@ class _Computer:
         folder: PACHA's data folder, which holds what the last launch left.
         clock: The trusted time, which goes on over a restart.
         current: The key in force, which a rejoin changes while the core runs (D-580).
+        arrived: The records that the exchanges brought, for the tests that bring any.
     """
 
     folder: Path
     clock: _MovingClock = dataclasses.field(default_factory=_MovingClock)
     current: ComputerKeyId = KEY
+    arrived: ArrivedRecords = dataclasses.field(default_factory=NoRecordFileRead)
 
     def key(self) -> ComputerKeyId | None:
         """Give the key that the test set."""
@@ -127,9 +149,8 @@ class _Computer:
 
     def compose(self) -> Core:
         """Compose the core over the folder, as PACHA does at its start."""
-        history = NoRecordFileRead()
         folders = OneFolder(SHARED_FOLDER)
-        ports = KernelPorts(history, history, folders, self.clock, NO_COMPUTER_KEY)
+        ports = KernelPorts(self.arrived, NoRecordFileRead(), folders, self.clock, NO_COMPUTER_KEY)
         storage = RcloneStorageProvider(NO_STORE_SIGNED_IN.cloud, (), drives=FakeNetworkDrives())
 
         def parts_of(own: OwnFile) -> SignedInParts:
@@ -739,3 +760,96 @@ def test_a_plan_times_the_model_again_after_a_timing_that_no_longer_goes(
         left = TaskState.CANCELLED if dismissed else TaskState.INTERRUPTED
         assert (len(window.tasks()), window.tasks()[cut]) == (2, left)
         assert window.answer("/models/get_inference_plan", request=_request(card)).is_success
+
+
+_ANDES: Final = ModelId(uuid.UUID("7d0c5b1e-3a42-4f6b-9c8d-2e1f0a9b8c7e"))
+_SPECIES: Final = ObservationFieldId(uuid.UUID("2f8e6a1d-9b47-4c35-8d20-6e5f4a3b2c1e"))
+
+
+def _add_the_species_model(computer: _Computer, files: ModuleFiles) -> None:
+    """Make a tiny classifier the current species model, and name its field on the screens."""
+    files.arrange(
+        Module.ANNOTATION,
+        "observation_field",
+        {
+            "id": str(_SPECIES),
+            "kind": FieldKind.SPECIES,
+            "organisation": _ORGANISATION,
+            "answer_granularity": next(iter(AnswerGranularity)),
+            "level_of_measurement": next(iter(LevelOfMeasurement)),
+            "readers": next(iter(FieldReaders)),
+            "models": frozenset(),
+        },
+    )
+    files.arrange(Module.ANNOTATION, "field_value", {"id": str(ANIMAL), "camtrap_term": "animal"})
+    files.arrange(
+        Module.MODELS,
+        "model",
+        {
+            "id": str(_ANDES),
+            "state": "Accepted",
+            "jobs": frozenset({_SPECIES}),
+            "mapped_value": {"tapir": ANIMAL},
+            "stations_may_have_seen": frozenset(),
+        },
+    )
+    files.arrange(Module.MODELS, "classifier", {"id": str(_ANDES), "reads_detector": str(DETECTOR)})
+    files.arrange(
+        Module.MODELS, "job_setting", {"job": str(_SPECIES), "current_model": str(_ANDES)}
+    )
+    ModelFolders(computer.folder / MODELS_FOLDER).place(
+        _ANDES,
+        tiny_classifier(computer.folder / "andes.onnx", [[1.0, 0.0]] * 3, TINY_INPUT),
+        "weights.onnx",
+        ModelDescription(input_size=TINY_INPUT, categories=("tapir", "deer")),
+        copy=True,
+    )
+
+
+def _found_rows(files: ModuleFiles) -> dict[str, list[str]]:
+    """Read what Annotation keeps of the animals, without the moment of arrival."""
+    reader = files.owner_file(Module.ANNOTATION)
+    return {
+        "track": list(
+            map(str, reader.rows("SELECT id, number, kind, origin FROM track ORDER BY number"))
+        ),
+        "field": sorted(map(str, reader.rows("SELECT id, track, field FROM field_of_a_sequence"))),
+        "proposal": sorted(map(str, reader.rows("SELECT * FROM proposal"))),
+        "box": sorted(map(str, reader.rows("SELECT id, track, medium, score FROM bounding_box"))),
+    }
+
+
+def test_another_computer_keeps_the_animals_that_the_run_of_an_import_found(
+    computer: _Computer, module_files: ModuleFiles, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    place_tiny_detector(computer.folder, DETECTOR, CATEGORIES)
+    _add_the_species_model(computer, module_files)
+    (card,) = _import_cards(computer, [2])
+    with _window_of(computer) as window:
+        window.wait_until(_finished(computer.folder, 1))
+    proposals = _records(computer.folder, "Proposal")
+    other = ModuleFiles(tmp_path_factory.mktemp("another computer"))
+    other.create(Module.MODELS)
+    history = History()
+    for minute, record in enumerate(proposals, start=1):
+        history.land(arrival(record, minute))
+
+    with CoreThread(_Computer(other.folder, arrived=history).compose):
+        pass
+
+    found = _found_rows(module_files)
+    assert {record.body["sequence"] for record in proposals} == {str(card.sequences[0])}
+    assert {record.body["proposed_by"] for record in proposals} == {str(DETECTOR), str(_ANDES)}
+    # The classifier reads the boxes at or above the threshold, which only the first track has.
+    named = [record for record in proposals if record.body["proposed_by"] == str(_ANDES)]
+    assert [record.body["model_category"] for record in named] == ["tapir"]
+    assert named[0].body["track"] == {
+        "id": ast.literal_eval(found["track"][0])[0],
+        "number": 1,
+        "kind": "animal",
+        "detector": str(DETECTOR),
+    }
+    # Every track has a box on each of the two photos, and its boxes come from one record.
+    assert len(found["box"]) == 2 * len(found["track"]) > 0
+    assert len(found["proposal"]) == len(found["track"]) + 1
+    assert _found_rows(other) == found
