@@ -5,7 +5,7 @@
 
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { type ReactNode, useState } from 'react';
-import { userEvent, within } from 'storybook/test';
+import { expect, userEvent, within } from 'storybook/test';
 
 import { AvatarTone } from '../../components/Avatar.tsx';
 import { ApplicationFrame } from '../../shell/ApplicationFrame.tsx';
@@ -370,5 +370,12 @@ export const Removed: Story = {
     await press(TEXTS.delete);
     await press(TEXTS.confirmDelete);
     await page().findByText(TEXTS.removed('Oso andino 3', true));
+  },
+};
+
+export const NoSpeciesListed: Story = {
+  args: { makeApi: changed((api) => (api.identified = [])) },
+  play: async () => {
+    await expect(await page().findByRole('link', { name: TEXTS.toSpeciesList })).toBeVisible();
   },
 };

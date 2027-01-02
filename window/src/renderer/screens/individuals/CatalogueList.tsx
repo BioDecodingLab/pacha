@@ -8,6 +8,8 @@ import { Button, ButtonVariant } from '../../components/Button.tsx';
 import { ChoiceChips } from '../../components/ChoiceChips.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { PageHeader } from '../../components/PageHeader.tsx';
+import { hashOf } from '../../shell/screen-route.ts';
+import { SPECIES_SCREEN } from '../observation-fields/address.ts';
 import { filterWords, type SpeciesGroup, type Summary, wordingsOf } from './catalogue-view.ts';
 import { MediumPhoto } from './MediumPhoto.tsx';
 import { TEXTS } from './texts.ts';
@@ -58,7 +60,15 @@ export function CatalogueList(props: CatalogueListProps): ReactNode {
           />
         </div>
       )}
-      {groups.length === 0 ? <p className="individual-note">{TEXTS.noSpecies}</p> : null}
+      {groups.length === 0 ? (
+        // The catalogue is the expert's screen, so whoever reads this may list a species (D-284).
+        <p className="individual-note">
+          {TEXTS.noSpecies}{' '}
+          <a className="individuals__link" href={hashOf(SPECIES_SCREEN)}>
+            {TEXTS.toSpeciesList}
+          </a>
+        </p>
+      ) : null}
       {words.length > 0 && !found ? <p className="individual-note">{TEXTS.noneMatch}</p> : null}
       {shown.map((group) => (
         <section key={group.species.id} className="individuals__group">

@@ -24,6 +24,8 @@ export const NO_CHANGES: Changes = {
   depends_on: null,
   field_retired: false,
   retired_values: [],
+  species_joining_list: [],
+  species_leaving_list: [],
   text_changes: [],
 };
 

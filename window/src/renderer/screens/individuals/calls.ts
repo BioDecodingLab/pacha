@@ -84,10 +84,6 @@ export async function readCatalogue(
       expert,
       species: species.id,
     });
-    // The catalogue's reads refuse a species that is not identified individually as unknown.
-    if (list.outcome === CallOutcome.Refused && list.refusal.status === 404) {
-      continue;
-    }
     if (list.outcome !== CallOutcome.Done) {
       return { kind: 'failed', message: failureText(list) };
     }

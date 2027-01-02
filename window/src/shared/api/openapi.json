@@ -19020,6 +19020,10 @@
             "title": "Earlier Names",
             "type": "array"
           },
+          "identified_individually": {
+            "title": "Identified Individually",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -19065,7 +19069,8 @@
           "camtrap_term",
           "status",
           "shown_first",
-          "answers"
+          "answers",
+          "identified_individually"
         ],
         "title": "FieldValueView",
         "type": "object"
@@ -37974,6 +37979,26 @@
               "type": "string"
             },
             "title": "Retired Values",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "species_joining_list": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Species Joining List",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "species_leaving_list": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Species Leaving List",
             "type": "array",
             "uniqueItems": true
           },

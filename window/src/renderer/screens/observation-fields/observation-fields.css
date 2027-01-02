@@ -391,3 +391,19 @@
   margin: 1px 0 0;
   accent-color: var(--color-marca-hoja);
 }
+
+/* The mark of a species identified individually; its words are the accessible name (D-1106). */
+.fields-identified {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--color-estados-exito-tinta);
+}
+
+.fields-identified svg {
+  width: 16px;
+  height: 16px;
+}

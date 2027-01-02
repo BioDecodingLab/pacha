@@ -38,6 +38,7 @@ export const TEXTS = {
   create: 'Nuevo individuo',
   filter: 'Filtrar por características',
   noSpecies: 'La organización aún no identifica ninguna especie por individuo.',
+  toSpeciesList: 'Ir a la lista de especies',
   noneMatch: 'Ningún individuo tiene esas características.',
   emptySpecies: 'Aún no hay individuos de esta especie.',
   groupTitle: (name: string, amount: number): string =>

@@ -63,6 +63,7 @@ function value(id: string, name: string, extra: Partial<Value> = {}): Value {
     scientific_name: null,
     status: 'Current',
     shown_first: false,
+    identified_individually: false,
     answers: 0,
     earlier_names: [],
     definitions: [],
@@ -103,7 +104,11 @@ export const SPECIES = view('f-especie', 'Especie', {
       shown_first: true,
       answers: 12,
     }),
-    value('s-oso', 'Oso andino', { scientific_name: 'Tremarctos ornatus', answers: 4 }),
+    value('s-oso', 'Oso andino', {
+      scientific_name: 'Tremarctos ornatus',
+      identified_individually: true,
+      answers: 4,
+    }),
     value('s-zorro', 'Zorro andino', {
       scientific_name: 'Lycalopex culpaeus',
       earlier_names: ['Lobo de páramo'],

@@ -435,6 +435,9 @@ def _value_from(
                 FieldValueId(uuid.UUID(each)) for each in listed_ids(head[1], "replaced_by")
             )
         ),
+        # The head holds the mark of the version in force, and no record of another value writes
+        # it (D-284).
+        identified_individually=head is not None and bool(head[1].get("identified_individually")),
         position=int(str(position)),
         answers=answers,
         version=1 if head is None else head[0].number,

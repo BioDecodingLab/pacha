@@ -15,6 +15,7 @@ import { FrameDialog } from '../../components/FrameDialog.tsx';
 import { Glyph } from '../../components/icons.tsx';
 import { SegmentedControl } from '../../components/SegmentedControl.tsx';
 import { SelectField } from '../../components/SelectField.tsx';
+import { Switch } from '../../components/Switch.tsx';
 import { TextField } from '../../components/TextField.tsx';
 import { type Asked, explain, type Field } from './calls.ts';
 import { DialogFooter, Failure, Radios } from './dialog-parts.tsx';
@@ -398,6 +399,7 @@ export function ValueDialog({
   onRetire,
   onRestore,
   onDelete,
+  identified,
 }: {
   readonly value: Value;
   /** The texts that the draft already rewrites, which the inputs show. */
@@ -409,6 +411,20 @@ export function ValueDialog({
   readonly onRetire: () => void;
   readonly onRestore: () => void;
   readonly onDelete: () => void;
+  /**
+   * Saves whether the species is identified individually, together with the texts that she
+   * changed, since the dialog closes once saved, and answers with the core's refusal. A value of
+   * a list field has none, since only species are identified individually (D-284).
+   */
+  readonly identified?:
+    | {
+        readonly disabled: boolean;
+        readonly onChange: (
+          on: boolean,
+          texts: Changes['text_changes'],
+        ) => Promise<string | undefined>;
+      }
+    | undefined;
 }): ReactNode {
   // The name and the definition, each in the page's language and in the other one (D-807).
   const original = originalLanguage(value.name_translations);
@@ -442,7 +458,10 @@ export function ValueDialog({
     ),
   );
   const [failure, setFailure] = useState<string>();
-  const send = async (): Promise<void> => {
+  // Saves the texts that she changed, once none that the core needs is empty.
+  const save = async (
+    commit: (changes: Changes['text_changes']) => Promise<string | undefined>,
+  ): Promise<void> => {
     const typed = texts.map((each) => ({ ...each, text: (written[each.key] ?? '').trim() }));
     const emptied = typed.find((each) => each.needed && each.text === '');
     if (emptied !== undefined) {
@@ -450,7 +469,7 @@ export function ValueDialog({
       return;
     }
     setFailure(
-      await onCommit(
+      await commit(
         typed
           .filter((each) => each.text !== each.now)
           .map(({ language, purpose, text }) => ({
@@ -462,6 +481,7 @@ export function ValueDialog({
       ),
     );
   };
+  const send = (): Promise<void> => save(onCommit);
   return (
     <FrameDialog
       onClose={onClose}
@@ -481,6 +501,16 @@ export function ValueDialog({
             .filter(Boolean)
             .join(' · ')}
         </p>
+        {identified === undefined ? null : (
+          <Switch
+            label={TEXTS.identified}
+            checked={value.identified_individually}
+            disabled={identified.disabled}
+            onCheckedChange={(on) => {
+              void save((changed) => identified.onChange(on, changed));
+            }}
+          />
+        )}
         {texts.map((each) => (
           <TextField
             key={each.key}

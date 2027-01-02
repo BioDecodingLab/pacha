@@ -5,6 +5,7 @@ makes one call and asserts what the module wrote or refused (C18 of D-1066). The
 UC-01: the exceptions E2, E4, E5 and E7, the room of D-593, the roles of D-413 and D-955, and
 D-370 for the record that the take writes.
 """
+# pylint: disable=duplicate-code  # Two files wire the service alike, with parts taken away.
 
 import datetime as dt
 import uuid
@@ -578,6 +579,7 @@ def test_a_take_names_the_outside_part_that_no_adapter_serves_yet(
         heartbeats=world.heartbeats,
         work=world.work,
         fields_read=SeenVersions.following(world.bus),
+        species_read=SeenVersions.following(world.bus),
         people=None if missing == "people" else world.people,
         media=None if missing == "media" else world.media,
         store=None if missing == "store" else world.store,

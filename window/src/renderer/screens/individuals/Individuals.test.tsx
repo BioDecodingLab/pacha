@@ -687,6 +687,7 @@ describe('what the list shows and the filter keeps', () => {
       (api: FakeCatalogue) => api.individuals.splice(3),
     ],
   ])('says so when %s', async (_, text, arrange) => {
+    // The link to the species list stands only where no species is listed (D-284).
     const api = new FakeCatalogue();
     arrange(api);
 
@@ -695,6 +696,9 @@ describe('what the list shows and the filter keeps', () => {
     expect(await screen.findByText(text)).toBeVisible();
     expect(screen.queryByRole('button', { name: TEXTS.create }) === null).toBe(
       api.identified.length === 0,
+    );
+    expect(screen.queryByRole('link', { name: TEXTS.toSpeciesList })?.getAttribute('href')).toBe(
+      api.identified.length === 0 ? '#/especies' : undefined,
     );
   });
 

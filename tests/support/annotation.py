@@ -967,6 +967,7 @@ class PartitionWorld:  # pylint: disable=too-many-instance-attributes  # One mod
             heartbeats=self.heartbeats,
             work=self.work if work is None else work,
             fields_read=SeenVersions.following(self.bus),
+            species_read=SeenVersions.following(self.bus),
             people=self.people,
             experts=self.experts,
             media=media,

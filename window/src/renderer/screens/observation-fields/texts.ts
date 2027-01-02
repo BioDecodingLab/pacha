@@ -154,6 +154,15 @@ export const FIELDS_TEXTS = {
   nameHeldRetired: ' Está retirado.',
   nameHeld: (name: string): string => `«${name}» ya está en uso.`,
   changedMeanwhile: 'Otra persona cambió este campo. Así está ahora.',
+  identified: 'Se identifica por individuo',
+  individualNameHeld:
+    'Otro campo ya se llama «Individuo» o «Individual», el nombre del campo que identifica a cada animal. Cambia el nombre de ese campo y vuelve a intentarlo.',
+  leaveTitle: (name: string): string => `Dejar de identificar «${name}» por individuo`,
+  leaveCounted: (count: number): string =>
+    `El catálogo guarda ${counted(count, 'individuo de esta especie. Dejará', 'individuos de esta especie. Dejarán')} de verse hasta que la especie vuelva a la lista.`,
+  leaveUncounted:
+    'El catálogo puede guardar individuos de esta especie. Dejarán de verse hasta que la especie vuelva a la lista.',
+  leaveConfirm: 'Quitar de la lista',
   tableTitle: 'Importar una lista (CSV)',
   tableDescription:
     'La primera línea nombra las columnas. Cada valor necesita un nombre y, si es una especie, su nombre científico.',

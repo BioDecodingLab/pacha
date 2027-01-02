@@ -153,6 +153,15 @@ export const FIELDS_TEXTS: TwinOf<typeof Spanish.FIELDS_TEXTS> = {
   nameHeldRetired: ' It is retired.',
   nameHeld: (name: string): string => `‘${name}’ is already in use.`,
   changedMeanwhile: 'Someone else changed this field. This is how it is now.',
+  identified: 'Identified individually',
+  individualNameHeld:
+    'Another field is already called ‘Individuo’ or ‘Individual’, the name of the field that identifies each animal. Rename that field and try again.',
+  leaveTitle: (name: string): string => `Stop identifying ‘${name}’ individually`,
+  leaveCounted: (count: number): string =>
+    `The catalogue keeps ${counted(count, 'individual of this species. It stays', 'individuals of this species. They stay')} out of sight until the species is back on the list.`,
+  leaveUncounted:
+    'The catalogue may keep individuals of this species. They stay out of sight until the species is back on the list.',
+  leaveConfirm: 'Take off the list',
   tableTitle: 'Import a list (CSV)',
   tableDescription:
     'The first line names the columns. Each value needs a name and, if it is a species, its scientific name.',

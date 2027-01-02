@@ -60,6 +60,7 @@ function value(
     definitions: [],
     earlier_names: [],
     shown_first: true,
+    identified_individually: false,
     status: 'Current',
     ...extra,
   };

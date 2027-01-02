@@ -21810,6 +21810,8 @@ export interface components {
             definitions: components["schemas"]["LocalisedText"][];
             /** Earlier Names */
             earlier_names: string[];
+            /** Identified Individually */
+            identified_individually: boolean;
             /** Name */
             name: string;
             /** Name Translations */
@@ -30953,6 +30955,16 @@ export interface components {
             field_retired: boolean;
             /** Retired Values */
             retired_values: string[];
+            /**
+             * Species Joining List
+             * @default []
+             */
+            species_joining_list: string[];
+            /**
+             * Species Leaving List
+             * @default []
+             */
+            species_leaving_list: string[];
             /** Text Changes */
             text_changes: components["schemas"]["TextChange"][];
         };

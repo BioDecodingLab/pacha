@@ -163,6 +163,7 @@ from pacha.annotation.domain import (
     FieldOfASequence,
     FieldReliability,
     FieldSurroundings,
+    FieldValue,
     FilterEvidence,
     GroupReliability,
     HeldField,
@@ -278,7 +279,7 @@ from pacha.annotation.escalating import (
 )
 from pacha.annotation.escalation_reads import EscalationReads
 from pacha.annotation.escalation_records import escalated_fields, fields_handed_on, held_fields
-from pacha.annotation.field_changes import FieldChange
+from pacha.annotation.field_changes import FieldChange, SpeciesStanding, individual_field_for
 from pacha.annotation.field_deletions import refuse_deleting_field, refuse_deleting_value
 from pacha.annotation.field_queries import FieldQueryReads
 from pacha.annotation.field_reads import FieldReads
@@ -291,6 +292,7 @@ from pacha.annotation.field_rules import (
     GroupKey,
     GroupName,
     dependency_circle,
+    holds_name,
     level_for,
     names_of,
     refuse_unfit_draft,
@@ -1419,6 +1421,7 @@ class Annotation:
         heartbeats: LockHeartbeats,
         work: LocalWorkStore,
         fields_read: SeenVersions[ObservationFieldId, RecordId],
+        species_read: SeenVersions[FieldValueId, SpeciesStanding],
         consult: ConsultReads | None = None,
         people: PeopleReads | None = None,
         media: MediaReads | None = None,
@@ -1455,6 +1458,9 @@ class Annotation:
             fields_read: The record of the field's version that each person last saw, so that
                 update_observation_field can tell that someone else saved the field since (UC-43
                 E4). The contract gives the operation no argument that carries the version.
+            species_read: Whether each species was listed as identified individually, and
+                retired, when each person last saw it, so that update_observation_field can tell
+                that someone else changed it since (UC-43 E4, D-284).
             consult: The sequences, places and models that Consult sequences reads from the other
                 modules.
             people: The standing and roles of a person, read through the people view.
@@ -1491,6 +1497,7 @@ class Annotation:
         self._field_uses = field_uses
         self._stations = stations
         self._fields_read = fields_read
+        self._species_read = species_read
         self._answer_time = KeptAnswerTime(own.connection)
         # The last list or table that each person gave each field, which the screen reads right
         # after add_field_values. The refused rows exist on the computer that read the table
@@ -12514,7 +12521,9 @@ class Annotation:
 
         The change adds values, changes texts, sets dependencies or retires the field.
 
-        Single values may retire as well. Use-case steps: UC-43 main-update.3.
+        Single values may retire as well. On the species field it also moves species onto the
+        list of species identified individually, or off it, and the first species listed creates
+        the individual field (D-284). Use-case steps: UC-43 main-update.3.
 
         Preconditions:
             P4: The changes do not rename or retire a fixed field (UC-43 main-update.1, D-802,
@@ -12523,6 +12532,8 @@ class Annotation:
                 main-update.1, UC-43 main-retrieve.2, D-360, D-955).
             P6: When a model in use still proposes what she retires or deletes, she saw the count of
                 those proposals and confirmed (UC-43 E2).
+            A species that joins or leaves the list is a value of the species field, one that
+            joins is current, and none does both (D-284); else InvalidInputError.
 
         Postconditions:
             Q1: If the field is a list field and the name is free: one new value exists for each
@@ -12572,10 +12583,14 @@ class Annotation:
                 fields it depends on (UC-43 E9, I-14, D-805).
             FieldHasCurrentDependents: The changes retire the field while other current fields
                 depend on it (UC-43 E11).
-            FieldChangedMeanwhile: Someone else changed the field after the version she read (UC-43
-                E4, D-698).
+            FieldChangedMeanwhile: Someone else changed the field after the version she read,
+                moved a species that she moves onto the list or off it, or retired a species that
+                she adds to it (UC-43 E4, D-698, D-284).
         """
         a_field = self._find_observation_field(field)
+        # Before FieldChange.of, which refuses a retired species as an unfit input: a species
+        # that someone retired after she read it is a change made meanwhile (UC-43 E4).
+        self._refuse_species_changed_meanwhile(member, a_field, changes)
         reads = FieldReads(self._own.connection)
         change = FieldChange.of(a_field, changes)
         # The checks read the rows this computer shows. Another computer may hold a name, a
@@ -12588,12 +12603,19 @@ class Annotation:
         self._refuse_changed_meanwhile(member, a_field)
         now = self._clock.now()
         versions = change.versions(now)
-        records = [self._version_record(each, member, now) for each in versions.in_record_order()]
+        made = list(versions.in_record_order())
+        # The first species listed brings the individual field, which the act checks before it
+        # writes anything, so a refusal leaves no half of the act (D-284, UC-43 E1).
+        individual = self._individual_field_to_make(change, a_field, now)
+        if individual is not None:
+            made.append(individual)
+        records = [self._version_record(each, member, now) for each in made]
         if records:
             # A change that leaves every part as it is writes no act, since an empty act would
             # carry no record for the cloud to count (UC-43 main-update.3).
             self._outbox.append(*records)
         self._note_own_version(member, a_field, versions.field_record(a_field.record))
+        self._note_own_species(member, a_field, versions.values)
 
     def write_message(self, author: PersonId, draft: MessageDraft) -> None:
         """Creates a message on a field of a sequence, as a doubt, a reply or a comment.
@@ -19389,10 +19411,89 @@ class Annotation:
             },
         )
 
+    def _refuse_species_changed_meanwhile(
+        self, member: PersonId, a_field: ObservationField, changes: ObservationFieldChange
+    ) -> None:
+        """Refuse a change of a species that someone else changed after she read it (UC-43 E4).
+
+        A value's version moves no version of its field, so ``_refuse_changed_meanwhile`` does
+        not see it. Only the species that her change names are compared: the list that each is on
+        or off (D-284), and the retirement of one that would join the list.
+
+        Raises:
+            FieldChangedMeanwhile: Someone else moved a species onto the list, or off it, after
+                she last read it, or retired a species that she adds to it.
+        """
+        joining = changes.species_joining_list
+        named = joining | changes.species_leaving_list
+        for species in a_field.values:
+            seen = self._species_read.last_seen(member, species.id)
+            if seen is None or species.id not in named:
+                continue
+            moved = seen.listed != species.identified_individually
+            retired_since = species.id in joining and species.retired and not seen.retired
+            if moved or retired_since:
+                message = (
+                    f"someone else changed the species «{species.name.original}» after she read"
+                    " the list of species identified individually"
+                )
+                raise FieldChangedMeanwhile(message)
+
+    def _note_own_species(
+        self, member: PersonId, a_field: ObservationField, made: Sequence[FieldValue]
+    ) -> None:
+        """Remember what a person's own act wrote on each species, as ``_note_own_version`` does."""
+        before = {each.id: SpeciesStanding.of(each) for each in a_field.values}
+        for value in made:
+            after = SpeciesStanding.of(value)
+            if value.id in before and after != before[value.id]:
+                self._species_read.note_change(
+                    member, value.id, over=before[value.id], version=after, by=value.record
+                )
+
+    def _individual_field_to_make(
+        self, change: FieldChange, a_field: ObservationField, made_at: dt.datetime
+    ) -> ObservationField | None:
+        """Make the individual field when the act lists a species and the organisation has none.
+
+        Invariant I-50 says that the field exists only where it identifies individuals, so no
+        founding makes it. The arrival of its record judges the same rules again (D-370).
+
+        Args:
+            change: The change that she saves.
+            a_field: The species field, which the new field depends on.
+            made_at: The trusted time of the act.
+
+        Returns:
+            The field's first version, or None when the act makes none.
+
+        Raises:
+            NameAlreadyHeld: Another field holds the individual field's name in one of its
+                languages (UC-43 E1, I-72).
+        """
+        if not change.lists_a_species() or self._find_individual_observation_field() is not None:
+            return None
+        individual = individual_field_for(a_field, made_at=made_at)
+        # The same act may rename the species field, whose new name no stored row holds yet.
+        holder = self._find_holder(individual.name, a_field.id)
+        held_by = None if holder is None else holder.name
+        if held_by is None and holds_name(change.name, names_of(individual.name)):
+            held_by = change.name
+        if held_by is not None:
+            message = (
+                f"the field «{held_by.original}» holds the name «{individual.name.original}»"
+                " of the individual field in one of its languages; rename it first"
+            )
+            raise NameAlreadyHeld(message)
+        return individual
+
     def _describe_field(self, member: PersonId, a_field: ObservationField) -> ObservationFieldView:
         """Give a field's page to a person and remember the version that she saw (UC-43 E4)."""
         self._note_field_read(member, a_field.id)
         hid = not may_answer(a_field.readers, self._roles_of(member))
+        if not hid and a_field.kind is FieldKind.SPECIES:
+            for species in a_field.values:
+                self._species_read.note_read(member, species.id, SpeciesStanding.of(species))
         return a_field.describe(hid=hid, around=self._surroundings_of(a_field))
 
     def _find_removal(

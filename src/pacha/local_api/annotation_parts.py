@@ -54,6 +54,7 @@ def annotation_wiring(parts: ComposedModule) -> Annotation:
         # The unsaved work lives in Annotation's own file, where no replay clears it (D-1050).
         work=LocalWorkTables(parts.own),
         fields_read=parts.seen.fields,
+        species_read=parts.seen.species,
         people=parts.people,
         experts=experts,
         media=media_view(parts.folder),

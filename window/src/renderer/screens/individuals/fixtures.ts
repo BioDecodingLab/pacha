@@ -172,6 +172,7 @@ const value = (species: string, name: string, scientificName: string) => ({
   status: 'Current' as const,
   shown_first: false,
   answers: 0,
+  identified_individually: false,
 });
 
 const SPECIES_FIELD: Schemas['ObservationFieldView'] = {
@@ -287,7 +288,13 @@ export class FakeCatalogue extends FakeLocalApi {
               },
             ]);
       case '/annotation/get_observation_field':
-        return done<P>(SPECIES_FIELD);
+        return done<P>({
+          ...SPECIES_FIELD,
+          values: SPECIES_FIELD.values.map((each) => ({
+            ...each,
+            identified_individually: this.identified.includes(each.value),
+          })),
+        });
       case '/annotation/list_characteristics':
         return this.identified.includes(species)
           ? done<P>([...(this.lists.get(species) ?? [])])

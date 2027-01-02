@@ -36,18 +36,17 @@ export interface SpeciesGroup {
 }
 
 /**
- * Gives the values of the species field that are still current. No operation lists the species
- * identified individually, so the screen reads every species of the field and then drops each one
- * that the catalogue's reads refuse (D-284).
+ * Gives the current species on the list of species identified individually, as the species field
+ * marks them (D-284).
  *
  * @param fields - The organisation's observation fields.
- * @returns The candidate species, in the field's order.
+ * @returns The listed species, in the field's order.
  */
 export function speciesOfFields(fields: readonly FieldView[]): readonly Species[] {
   return fields
     .filter((field) => field.kind === 'species')
     .flatMap((field) => field.values)
-    .filter((value) => value.status === 'Current')
+    .filter((value) => value.status === 'Current' && value.identified_individually)
     .map((value) => ({ id: value.value, name: value.name, scientificName: value.scientific_name }));
 }
 

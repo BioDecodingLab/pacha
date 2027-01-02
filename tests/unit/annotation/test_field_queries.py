@@ -412,6 +412,7 @@ def test_a_fields_page_shows_what_the_field_and_each_of_its_values_record(
                 status=ValueStatus.CURRENT,
                 shown_first=False,
                 answers=0,
+                identified_individually=False,
             ),
         ),
     )

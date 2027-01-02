@@ -209,3 +209,38 @@ export const Split: Story = {
     await expect(await dialog()).toBeVisible();
   },
 };
+
+// A fake core whose catalogue keeps four individuals of each species.
+const keepingIndividuals = (): FieldsCore =>
+  new FieldsCore().answer('/annotation/list_individuals', answered([{}, {}, {}, {}]));
+
+async function openSpecies(root: HTMLElement, scientific: string): Promise<HTMLElement> {
+  await userEvent.click(
+    await within(root).findByRole('button', { name: new RegExp(`^${scientific}`, 'u') }),
+  );
+  return within(await dialog()).findByRole('switch', { name: TEXTS.identified });
+}
+
+export const SpeciesOffTheList: Story = {
+  args: species,
+  play: async ({ canvasElement }) => {
+    await expect(await openSpecies(canvasElement, 'Tapirus pinchaque')).not.toBeChecked();
+  },
+};
+
+export const SpeciesOnTheList: Story = {
+  args: species,
+  play: async ({ canvasElement }) => {
+    await expect(await openSpecies(canvasElement, 'Tremarctos ornatus')).toBeChecked();
+  },
+};
+
+export const SpeciesLeavingTheList: Story = {
+  args: { ...species, api: keepingIndividuals() },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(await openSpecies(canvasElement, 'Tremarctos ornatus'));
+    await waitFor(async () => {
+      await expect(within(await dialog()).getByText(TEXTS.leaveCounted(4))).toBeVisible();
+    });
+  },
+};

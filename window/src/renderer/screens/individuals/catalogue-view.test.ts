@@ -194,16 +194,24 @@ describe('leadMedium', () => {
 });
 
 describe('speciesOfFields', () => {
-  const value = (id: string, status: 'Current' | 'Retired') => ({
+  const value = (id: string, status: 'Current' | 'Retired', listed = true) => ({
     value: id,
     name: id,
     status,
     scientific_name: null,
+    identified_individually: listed,
   });
 
-  it('gives the current values of the species field alone', () => {
+  it('gives the current species on the list alone', () => {
     const fields = [
-      { kind: 'species', values: [value('bear', 'Current'), value('old', 'Retired')] },
+      {
+        kind: 'species',
+        values: [
+          value('bear', 'Current'),
+          value('old', 'Retired'),
+          value('deer', 'Current', false),
+        ],
+      },
       { kind: 'list', values: [value('male', 'Current')] },
     ] as unknown as FieldView[];
 

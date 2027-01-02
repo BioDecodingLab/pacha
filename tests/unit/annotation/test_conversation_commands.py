@@ -610,6 +610,7 @@ def test_a_core_that_lacks_a_part_of_the_erasure_refuses_before_it_writes_a_reco
             heartbeats=world.heartbeats,
             work=world.work,
             fields_read=SeenVersions.following(world.bus),
+            species_read=SeenVersions.following(world.bus),
             people=world.people,
             media=world.media,
             **parts,  # type: ignore[arg-type]  # Each part is a fake of its port or None.

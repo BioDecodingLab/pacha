@@ -22,6 +22,7 @@ from tests.support.dropped_send import send_without_connection
 from tests.support.field_restriction_contract import create_burrow, restrict
 from tests.support.field_update_contract import change, read_field, text
 from tests.support.fields import COORDINATOR, FieldScene
+from tests.support.species_list import BEAR, species_list
 
 type _Act = Callable[[Annotation, ObservationFieldId], None]
 
@@ -112,3 +113,24 @@ def test_a_change_by_someone_else_after_her_act_went_back_still_refuses_hers(
             _describe(scene.world.service, field)
 
         assert _version(scene, field) == after_theirs
+
+
+@pytest.mark.parametrize("reads_first", [True, False], ids=["read", "never read"])
+def test_after_her_listing_went_back_she_lists_the_species_again(
+    tmp_path: Path, *, reads_first: bool
+) -> None:
+    with species_list(tmp_path) as species:
+        scene = species.scene
+        scene.world.arrive(*scene.acts_from())
+        if reads_first:
+            read_field(scene, COORDINATOR, species.species_field)
+
+        def list_the_bear() -> None:
+            species.move(joining=(species.bear,), member=COORDINATOR)
+
+        went_back = send_without_connection(scene.world, "update_observation_field", list_the_bear)
+        assert (went_back, species.listed()) == (True, set())
+
+        list_the_bear()
+
+        assert species.listed() == {BEAR}
