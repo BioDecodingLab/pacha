@@ -81,7 +81,7 @@ afterEach(() => {
 // Most tests here concern the canvas (UC-02 step 2). The core they arrange lists no field to answer,
 // so the answer panel (UC-02 step 3, which AnswerPanel.test.tsx tests) draws no field card. The
 // cards more than double the time that a test spends drawing the screen. A loaded node can then
-// stretch a wait that follows an act of hers past its 1 s (rule 6 of docs/testing.md, D-1119). The
+// stretch a wait that follows an act of hers past its limit (rule 6 of docs/testing.md, D-1119). The
 // tests of the footer and of the panel's keys arrange `sequenceCore(CONTENTS)`, which lists the
 // fields.
 function canvasCore(sequence: SequenceToAnswer | null = SEQUENCE): AnnotationCore {

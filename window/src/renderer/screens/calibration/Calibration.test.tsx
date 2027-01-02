@@ -63,7 +63,7 @@ interface Page {
 
 // Opens the page with the core's answers on it, so that no test waits for the opening. The page
 // renders whole at each answer. On one processor of the loaded node, its first opening took 1.2 to
-// 1.6 s and its second up to 1.1 s, past the 1 s of a wait (rule 12 of docs/testing.md, D-1119).
+// 1.6 s and its second up to 1.1 s, and a wait then had 1 s (rule 12 of docs/testing.md, D-1119).
 // The first two tests read the card without a wait, so they fail if a timed opening returns here.
 async function arrange(
   change: (api: CalibrationCore) => void = () => undefined,
@@ -136,7 +136,7 @@ const answerReport = (
 
 // The walks of this file type a target, sign it or go through the dialogs, and the page renders
 // whole at each key. The longest take 0.8 to 1.0 s alone, so rule 10 of docs/testing.md gives each
-// test up to 20 s. The waits keep testing-library's 1 s, and a walk that hangs still fails (D-1119).
+// test up to 20 s. A walk that hangs still fails (D-1119).
 const WALK = { timeout: 20_000 };
 
 describe('the card before she calibrates', WALK, () => {

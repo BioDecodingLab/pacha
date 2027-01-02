@@ -1254,6 +1254,13 @@ export const BoxDraft: Story = {
   args: { api: boxCore(CONTENTS, { ...BOXED, blind: true, tracks: [] }) },
   play: async ({ canvasElement }) => {
     const { canvas, press } = await onTheBoxes(canvasElement);
+    // While the sequence has no animal, PACHA takes no box and no blank until the core tells how far
+    // the preparation is (UC-02 E7.2). Only this button shows that the answer came.
+    await waitFor(() =>
+      expect(
+        canvas.getByRole('button', { name: new RegExp(`^${TEXTS.blank}`, 'u') }),
+      ).toBeEnabled(),
+    );
     await press('Enter');
     await expect(canvas.getByRole('button', { name: TRACK_TEXTS.draftLabel })).toBeVisible();
   },

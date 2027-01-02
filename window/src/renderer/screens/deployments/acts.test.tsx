@@ -44,9 +44,9 @@ type Schemas = components['schemas'];
 
 const ACTIVE = DEPLOYMENT.d0401;
 
-// Opens the page with the core's answers on it, because its first opening took longer than a
-// wait's 1 s on the loaded node (rule 12 of docs/testing.md, D-1119). The first test reads the page
-// without a wait, so it fails if a timed opening returns here.
+// Opens the page with the core's answers on it, because its first opening took longer than 1 s on
+// the loaded node, and a wait then had 1 s (rule 12 of docs/testing.md, D-1119). The first test
+// reads the page without a wait, so it fails if a timed opening returns here.
 async function arrange(
   api: DeploymentsCore = deploymentsApi(),
   props: Partial<DeploymentsProps> = {},
@@ -117,11 +117,10 @@ const OUTSIDE = {
   ],
 };
 
-// The walks of this file open an act of a deployment, fill its dialog and save it. The longest takes
-// 0.6 s alone, and on 24 December 2026 the node's parallel checks cut one of 0.4 s at vitest's
-// default of 5 s. Rule 10 of docs/testing.md therefore gives each test up to 20 s, so the file's
-// next walk has the limit too. The waits keep testing-library's 1 s, and a walk that hangs still
-// fails (D-1119).
+// The walks of this file open an act of a deployment, fill its dialog and save it. The longest
+// takes 0.6 s alone, and on 24 December 2026 the node's parallel checks cut one of 0.4 s at
+// vitest's default of 5 s. Rule 10 of docs/testing.md therefore gives each test up to 20 s, so the
+// file's next walk has the limit too. A walk that hangs still fails (D-1119).
 const WALK = { timeout: 20_000 };
 
 describe('UC-13 Retrieve: who may act', WALK, () => {

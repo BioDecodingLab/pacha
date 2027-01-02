@@ -103,9 +103,9 @@ async function save(user: UserEvent, line: string): Promise<void> {
 }
 
 // The walk that narrows the list types two dates and chooses from two menus. It takes about 0.7 s
-// alone, and vitest's default of 5 s cut it in each of eight runs that shared one processor. Rule 10
-// of docs/testing.md therefore gives each test of this group up to 20 s. The waits keep
-// testing-library's 1 s, and a walk that hangs still fails (D-1119).
+// alone, and vitest's default of 5 s cut it in each of eight runs that shared one processor. Rule
+// 10 of docs/testing.md therefore gives each test of this group up to 20 s. A walk that hangs still
+// fails (D-1119).
 const WALK = { timeout: 20_000 };
 
 describe('the list of versions (UC-38 main, V3, E1)', WALK, () => {

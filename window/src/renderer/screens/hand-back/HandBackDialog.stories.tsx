@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { expect, fn, userEvent, within } from 'storybook/test';
+import { expect, fn, userEvent, waitFor, within } from 'storybook/test';
 
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
 import {
@@ -132,7 +132,10 @@ export const Complete: Story = {
 export const Closed: Story = {
   render: withCore({ previewRefused: 'AssignmentNoLongerOpen' }),
   play: async () => {
-    await expect(await page().findByRole('status')).toHaveTextContent(/se cerró como Reasignada/u);
+    // The line that says PACHA is reading has the same role, so the story waits for the words.
+    await waitFor(() =>
+      expect(page().getByRole('status')).toHaveTextContent(/se cerró como Reasignada/u),
+    );
   },
 };
 

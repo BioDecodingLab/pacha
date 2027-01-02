@@ -187,7 +187,7 @@ const registration = (by: string): Schemas['ExistingRegistration'] => ({
 // The walks of this file match the form's questions, type and go through dialogs. The longest takes
 // 2.2 s alone, and the node's parallel checks cut it at vitest's default of 5 s. Rule 10 of
 // docs/testing.md therefore gives each test up to 20 s, so the file's next walk has the limit too.
-// The waits keep testing-library's 1 s, and a walk that hangs still fails (D-1119).
+// A walk that hangs still fails (D-1119).
 const WALK = { timeout: 20_000 };
 
 describe('UC-13 V8, V13, E9: the Epicollect project', WALK, () => {

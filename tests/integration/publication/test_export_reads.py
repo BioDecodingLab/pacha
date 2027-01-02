@@ -587,12 +587,19 @@ def test_one_deployment_is_read_from_a_table_that_outgrows_the_memory(
 
 
 def _limit_the_memory(monkeypatch: pytest.MonkeyPatch, limit: str) -> None:
-    """Give each session a few megabytes, which some long rows fill, in place of its 2 GiB."""
+    """Give each session a few megabytes, which some long rows fill, in place of its 2 GiB.
+
+    DuckDB starts one thread for each processor, and each thread takes some of the memory. On a
+    computer with many processors, the threads alone could use up a few megabytes, so the session
+    runs one thread.
+    """
     connect = duckdb.connect
     monkeypatch.setattr(
         duckdb,
         "connect",
-        lambda place, config: connect(place, config={**config, "memory_limit": limit}),
+        lambda place, config: connect(
+            place, config={**config, "memory_limit": limit, "threads": 1}
+        ),
     )
 
 

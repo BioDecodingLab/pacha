@@ -1,14 +1,20 @@
 /**
- * The settings of every story: the window's style sheets, the mode toolbar and the
- * accessibility check.
+ * The settings of every story: the window's style sheets, the limit of a wait, the mode toolbar
+ * and the accessibility check.
  */
 
 import type { Decorator, Preview } from '@storybook/react-vite';
 import { type ReactNode, useEffect } from 'react';
+import { configure } from 'storybook/test';
 
 import { LaterPartsContext } from '../src/renderer/shell/later-parts.ts';
 import '../src/renderer/styles/base.css';
 import '../src/renderer/styles/shell.css';
+import { COMPONENT_WAIT_LIMIT_MS } from '../src/renderer/testing/time-limits.ts';
+
+// A story runs without vitest.setup.ts, so this file sets the limit of its waits (rule 10 of
+// docs/testing.md, D-1119).
+configure({ asyncUtilTimeout: COMPONENT_WAIT_LIMIT_MS });
 
 // The page's root element carries the mode, as base.css reads it, so each story shows the
 // tokens of the mode that the toolbar or the story names.

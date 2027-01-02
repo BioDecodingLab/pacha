@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -120,7 +120,7 @@ describe('App with the bridge of the window', () => {
     render(<App />);
 
     await screen.findByRole('button', { name: /Lo que PACHA está haciendo/u });
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(keepAwake).toHaveBeenCalledWith(true);
     });
   });

@@ -4,7 +4,7 @@
  * outside the period, and each thing that stops the import.
  */
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -884,7 +884,7 @@ describe('the files outside the period in another deployment (UC-14 E2.2)', () =
     expect(screen.queryByRole('alert')).toBeNull();
     // Taking the answer back asks the question again, without the old failure.
     await user.click(screen.getByRole('button', { name: 'Este despliegue (corregir sus fechas)' }));
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Importar y verificar' })).toBeDisabled();
     });
     expect(screen.queryByRole('alert')).toBeNull();
@@ -968,7 +968,7 @@ describe('the files outside the period in another deployment (UC-14 E2.2)', () =
     api.answer('/media/get_card_import_preview', done(anotherVisitPreview()));
     await user.click(screen.getByRole('button', { name: /^31 oct 2025 Recogida/u }));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Importar y verificar' })).toBeEnabled();
     });
     expect(screen.queryByRole('alert')).toBeNull();

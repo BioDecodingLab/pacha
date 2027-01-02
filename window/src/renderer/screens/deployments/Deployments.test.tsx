@@ -147,10 +147,10 @@ const save = async (): Promise<void> => {
   await userEvent.click(screen.getByRole('button', { name: 'Guardar el despliegue' }));
 };
 
-// The walks of this file fill the form of a new deployment and answer its warnings. The longest take
-// 0.8 s alone, and the node's parallel checks cut one at vitest's default of 5 s. Rule 10 of
+// The walks of this file fill the form of a new deployment and answer its warnings. The longest
+// take 0.8 s alone, and the node's parallel checks cut one at vitest's default of 5 s. Rule 10 of
 // docs/testing.md therefore gives each test up to 20 s, so the file's next walk has the limit too.
-// The waits keep testing-library's 1 s, and a walk that hangs still fails (D-1119).
+// A walk that hangs still fails (D-1119).
 const WALK = { timeout: 20_000 };
 
 describe('UC-13 main-list: the list of deployments', WALK, () => {

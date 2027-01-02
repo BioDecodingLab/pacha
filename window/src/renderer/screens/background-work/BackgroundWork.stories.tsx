@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { ReactNode } from 'react';
-import { expect, userEvent, within } from 'storybook/test';
+import { expect, userEvent, waitFor, within } from 'storybook/test';
 
 import { FakeLocalApi } from '../../api/fake-local-api.ts';
 import { LocalApiProvider } from '../../api/LocalApiContext.tsx';
@@ -131,7 +131,7 @@ export const MainFlow: Story = {
   args: { tasks: MAIN_TASKS },
   play: async () => {
     const dialog = await within(document.body).findByRole('dialog');
-    await expect(within(dialog).getAllByRole('listitem')).toHaveLength(4);
+    await expect(await within(dialog).findAllByRole('listitem')).toHaveLength(4);
   },
 };
 
@@ -363,7 +363,11 @@ export const NoticesMarkFailed: StoryObj<typeof FrameCase> = {
   beforeEach: atAddress('#/avisos'),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await userEvent.click(await canvas.findByRole('button', { name: 'Marcar todo como leído' }));
+    const markAll = await canvas.findByRole('button', { name: 'Marcar todo como leído' });
+    // The button stays disabled until the unread notices arrive, so an earlier press would do
+    // nothing (D-1119).
+    await waitFor(() => expect(markAll).toBeEnabled());
+    await userEvent.click(markAll);
     await expect(await canvas.findByRole('alert')).toHaveTextContent(
       'PACHA no pudo marcar los avisos. Inténtalo otra vez.',
     );

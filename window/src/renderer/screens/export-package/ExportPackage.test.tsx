@@ -177,11 +177,11 @@ function problem(
   return { kind, file, field, message };
 }
 
-// Most tests of this file walk the export: they fill its form and open its dialog. The longest
-// walk takes about 1 s alone. Rule 10 of docs/testing.md gives a longer limit to a walk of 0.8 s
-// or more alone, because the node's parallel checks can slow it past vitest's default of 5 s. Each
-// test of this file may therefore run for up to 20 s, so the file's next walk has the limit too.
-// The waits keep testing-library's 1 s, and a walk that hangs still fails (D-1119).
+// Most tests of this file walk the export: they fill its form and open its dialog. The longest walk
+// takes about 1 s alone. Rule 10 of docs/testing.md gives a longer limit to a walk of 0.8 s or more
+// alone, because the node's parallel checks can slow it past vitest's default of 5 s. Each test of
+// this file may therefore run for up to 20 s, so the file's next walk has the limit too. A walk
+// that hangs still fails (D-1119).
 const WALK = { timeout: 20_000 };
 
 describe('the screen of the route table', WALK, () => {

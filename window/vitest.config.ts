@@ -12,13 +12,7 @@ import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 
 import { textTwins } from './scripts/text-twins.ts';
-
-// The whole of one component test may take 20 s, because the node's parallel checks run a test
-// from two to more than ten times slower than alone. vitest's default of 5 s therefore cut correct
-// tests that take under 1 s alone. The limit of a wait stays Testing Library's 1 s, unless the
-// wait names another, so an answer that never shows fails as early as before (rule 10 of
-// docs/testing.md, D-1119).
-const COMPONENT_TEST_LIMIT_MS = 20_000;
+import { COMPONENT_TEST_LIMIT_MS } from './src/renderer/testing/time-limits.ts';
 
 export default defineConfig({
   plugins: [textTwins(), react()],
@@ -77,6 +71,9 @@ export default defineConfig({
         plugins: [storybookTest({ configDir: '.storybook' })],
         test: {
           name: 'storybook',
+          // One wait of a story may last 10 s, and vitest's 15 s for a test in a browser would
+          // leave the rest of the story too little time (rule 10 of docs/testing.md, D-1119).
+          testTimeout: COMPONENT_TEST_LIMIT_MS,
           browser: {
             enabled: true,
             headless: true,

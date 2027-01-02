@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -177,7 +177,7 @@ describe('the tabs', () => {
 
     await user.keyboard('{ArrowRight}');
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(document.activeElement?.textContent).toBe('Repaso de vacías');
     });
     expect(
@@ -225,7 +225,7 @@ describe('the media of a card', () => {
 
     await user.click(screen.getByRole('button', { name: 'Mostrar más secuencias' }));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.queryByText(/secuencias a la vista/)).toBeNull();
     });
   });
@@ -314,7 +314,7 @@ describe('moving media', () => {
     await user.click(await within(back).findByRole('button', { name: 'Mover' }));
 
     expect(inputsOf(api, '/media/move_media').at(-1)).toMatchObject({ deployment: HOLDER });
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.queryByText(/^Ahora en/)).toBeNull();
     });
   });
@@ -478,7 +478,7 @@ describe('what the card view shows', () => {
     });
     const user = show(api);
     await openCard(user);
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(reads.length).toBeGreaterThan(new Set(reads.map((read) => JSON.stringify(read))).size);
     });
     await act(() => Promise.resolve());
@@ -516,7 +516,7 @@ describe('what the card view shows', () => {
 
     await user.click(screen.getByRole('button', { name: 'Volver a tarjetas' }));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(document.activeElement).toBe(
         screen.getByRole('tab', { name: 'Importaciones hechas' }),
       );
@@ -656,7 +656,7 @@ describe('the rules of the card view and of the move', () => {
 
     await moveWholeCard(user);
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(inputsOf(api, '/media/list_card_sequences')).toHaveLength(2);
     });
   });
@@ -1470,7 +1470,7 @@ describe('the rules of the archive', () => {
 
     await openTab(user, 'Un archivo de muchas tarjetas');
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.queryByRole('heading', waiting)).toBeNull();
     });
     api.answer('/media/get_archive_import_result', done(ARCHIVE_RESULT));
@@ -1643,7 +1643,7 @@ describe('the rules of the archive', () => {
 
     await user.click(screen.getByRole('button', { name: 'Volver a intentar' }));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(start).toHaveProperty('disabled', false);
     });
   });
@@ -1905,7 +1905,7 @@ describe('the sweep of blanks (V7)', () => {
 
     await openSweep(user);
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(document.querySelector('video')).not.toBeNull();
     });
     expect(inputsOf(api, '/media/get_medium')).toEqual([{ member: COORDINATOR, medium: 'm-9' }]);
@@ -2440,7 +2440,7 @@ describe('a read that arrives late', () => {
     await startImport(user);
 
     announce(api);
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(inputsOf(api, '/desktop_shell/get_background_task')).toHaveLength(1);
     });
     await act(async () => {
@@ -2573,7 +2573,7 @@ describe('the proposal of an archive', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Registrar el despliegue' }));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.getAllByRole('checkbox', { name: /^Confirmar el despliegue/ })).toHaveLength(2);
     });
     expect(screen.getAllByText('La carpeta dice «Monitoreo 2025».')).toHaveLength(1);
@@ -2690,7 +2690,7 @@ describe('the entries of the register', () => {
 
     await user.click(screen.getByRole('button', { name: 'Registrar el despliegue' }));
 
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.queryByRole('heading', { name: /^Visitas de ST07/ })).toBeNull();
     });
     expect(screen.queryByRole('alert')).toBeNull();
@@ -3057,7 +3057,7 @@ describe('a tree read that ends after she moved on', () => {
       reads[0]?.(done<'/media/get_archive_proposal'>(PROPOSAL));
       await Promise.resolve();
     });
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.queryByText(READING)).toBeNull();
     });
     const again = screen.getByRole('button', { name: 'Importar 2 tarjetas' });
@@ -3217,7 +3217,7 @@ describe('a search of entries that ends after she changed the list', () => {
   ])('keeps the list closed over a late %s once she registered', async (_, answer) => {
     const { user, give } = await searching(cardsApi());
     await user.click(screen.getByRole('button', REGISTER));
-    await vi.waitFor(() => {
+    await waitFor(() => {
       expect(screen.queryByRole('heading', ENTRIES_ST07)).toBeNull();
     });
 
