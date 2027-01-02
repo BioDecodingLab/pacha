@@ -112,7 +112,7 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
 
         Args:
             control: The control of the rclone that runs with the core, or None when this
-                computer has no rclone or its rclone did not start.
+                computer has no rclone.
             drives: The network drives of this computer, read again at each call, since a drive
                 may be mounted or removed while PACHA runs.
             api_of: Gives the API of an account's storage, which lists the changes of a folder and
@@ -467,7 +467,7 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
             The control of the rclone that runs with the core, and rclone's name of the path.
 
         Raises:
-            CloudStoreError: When no rclone runs, or no signed-in storage holds the path.
+            CloudStoreError: When PACHA has no rclone, or no signed-in storage holds the path.
         """
         reached = self._reach(path)
         # A root's name ends in a slash or a colon, «/», «Z:/» or «pacha-drive-…:», and rclone joins
@@ -500,7 +500,7 @@ class SignedInStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges):
         """Give the running rclone and the root that holds a path.
 
         Raises:
-            CloudStoreError: When no rclone runs, or neither an account nor a drive of this
+            CloudStoreError: When PACHA has no rclone, or neither an account nor a drive of this
                 computer holds the path.
         """
         if self._control is None:

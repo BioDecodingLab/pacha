@@ -13,6 +13,7 @@ from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.adapters.store_room import SHARED_DRIVE_ITEMS, RcloneRoom
 from pacha.synchronisation.ports import CloudStoreError
 from pacha.synchronisation.room_ports import Room
+from tests.support.rclones import listening_at
 
 type Call = tuple[str, dict[str, object]]
 
@@ -27,7 +28,7 @@ class _AnsweringControl(RcloneControl):
     """
 
     def __init__(self, replies: Mapping[str, dict[str, object]]) -> None:
-        super().__init__("http://127.0.0.1:1/", "password")
+        super().__init__(listening_at("http://127.0.0.1:1/"))
         self._replies = dict(replies)
         self.calls: list[Call] = []
 

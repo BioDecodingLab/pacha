@@ -26,6 +26,7 @@ from pacha.shared_kernel.enumerations import FolderKind
 from pacha.shared_kernel.identifiers import MediaId
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
 from pacha.synchronisation.exchange_sources import ORGANISATION_FOLDERS, FolderList
+from pacha.synchronisation.ports import CloudStoreUnreachableError
 from tests.support.backup_places import (
     FakeMediaCloud,
     no_recorded_path,
@@ -35,6 +36,7 @@ from tests.support.media import card_file_of
 from tests.support.media_samples import photo
 from tests.support.mounted_store import over_drives
 from tests.support.network_drive import FakeNetworkDrives
+from tests.support.rclones import rclone_that_ends
 
 SHARED = FolderKind.SHARED_FOLDER
 COORDINATORS = FolderKind.COORDINATORS_FOLDER
@@ -315,3 +317,16 @@ def test_a_shared_folder_that_does_not_list_leaves_the_cloud_store_unreachable(
     cloud = RcloneCloudStore(control, missing, no_recorded_path)
 
     assert not cloud.reachable()
+
+
+def test_an_rclone_that_ends_during_the_question_leaves_the_store_s_reach_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with rclone_that_ends(tmp_path, monkeypatch) as (control, session):
+        cloud = _RcloneWorld(tmp_path, control).cloud
+        session.end_at("operations/list")
+
+        with pytest.raises(CloudStoreUnreachableError):
+            cloud.reachable()
+
+        assert cloud.reachable()

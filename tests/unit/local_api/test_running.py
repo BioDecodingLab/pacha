@@ -40,6 +40,7 @@ from pacha.synchronisation.tables import open_own_file
 from tests.support.clock import START
 from tests.support.network_drive import FakeNetworkDrives
 from tests.support.outside import NO_OUTSIDE
+from tests.support.rclones import listening_at
 from tests.support.records import sample_record
 from tests.support.synchronisation import (
     FakeFieldReaders,
@@ -174,7 +175,7 @@ class _RoomControl(RcloneControl):
     """
 
     def __init__(self) -> None:
-        super().__init__("http://127.0.0.1:9/", "an-invented-password")
+        super().__init__(listening_at("http://127.0.0.1:9/"))
         self.asked: list[tuple[str, str]] = []
 
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
@@ -273,7 +274,7 @@ class _DownloadControl(RcloneControl):
     """A control whose storage holds one bundle of 2 MB, after rclone moved 1 MB in 10 seconds."""
 
     def __init__(self) -> None:
-        super().__init__("http://127.0.0.1:9/", "an-invented-password")
+        super().__init__(listening_at("http://127.0.0.1:9/"))
 
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
         if command == "core/stats":
@@ -303,7 +304,7 @@ class _TwoControls(RcloneControl):
     """A control that answers nothing and notes each command with its limit in seconds, if any."""
 
     def __init__(self, asked: list[tuple[str, float | None]], seconds: float | None = None) -> None:
-        super().__init__("http://127.0.0.1:9/", "an-invented-password")
+        super().__init__(listening_at("http://127.0.0.1:9/"))
         self._asked = asked
         self._seconds = seconds
 

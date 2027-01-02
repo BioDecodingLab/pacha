@@ -60,6 +60,10 @@ folder «Z:/Proyectos» of drive Z:, and never takes «/Z» for a remote's name 
 class RemoteControl(Protocol):
     """The calls of a running rclone daemon that a backup needs."""
 
+    @property
+    def address(self) -> str:
+        """Where the rclone that runs now listens; an rclone that starts again listens elsewhere."""
+
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
         """Run one command of the remote control, such as «operations/about».
 
@@ -91,6 +95,39 @@ class RemoteControl(Protocol):
         Returns:
             The file's bytes.
         """
+
+
+def ask_rclone[Answer](control: RemoteControl, question: Callable[[], Answer]) -> Answer | None:
+    """Ask rclone one question, and give None when the storage behind it failed.
+
+    Only an rclone that runs on can blame its storage. An rclone that ended during the question
+    tells nothing about a copy, a password or a place, and the next call starts another one, which
+    answers. An answer after the failure therefore proves nothing unless the same rclone gave it.
+
+    Args:
+        control: The remote control that the question uses.
+        question: The question, such as the listing of a folder.
+
+    Returns:
+        The answer, or None when rclone ran on and the storage failed.
+
+    Raises:
+        Exception: The remote control's own error, when rclone ended or stopped answering.
+    """
+    asked = control.address
+    try:
+        return question()
+    # The remote control raises Synchronisation's errors, which Media may not import (C14 of
+    # D-1066). Their type would not tell either: a damaged locked copy breaks its transfer with the
+    # error of an rclone that ended.
+    # pylint: disable-next=broad-exception-caught  # Raised again when rclone ended.
+    except Exception:
+        # An rclone that stopped answering raises here. One that was killed closes its port before
+        # the system reports its end, so its address counts only after this second question.
+        control.call("core/version", {})
+        if control.address != asked:
+            raise
+        return None
 
 
 class _Location(BaseModel):
@@ -356,20 +393,10 @@ class RcloneBackupDestination:
             True when the place's folder lists.
 
         Raises:
-            Exception: The remote control's own error, when the daemon no longer answers.
+            Exception: The remote control's own error, when rclone ended or stopped answering.
         """
         found = self._read().get(str(place))
-        if found is None:
-            return False
-        try:
-            self._control.call("operations/list", {"fs": found.location, "remote": ""})
-        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
-        # D-1066), so the destination asks the daemon whether it still answers instead.
-        # pylint: disable-next=broad-exception-caught  # A silent daemon raises again below.
-        except Exception:  # noqa: BLE001  # A silent daemon raises again below.
-            self._control.call("core/version", {})
-            return False
-        return True
+        return found is not None and self._listed(found.location) is not None
 
     def problem(self, location: str) -> BackupPlaceProblemReason | None:
         """Tell why a location cannot hold the organisation's backup, if it cannot.
@@ -446,15 +473,13 @@ class RcloneBackupDestination:
 
         A remote that does not exist lists none, as a crypt layer under another password does.
         """
-        try:
-            answer = self._control.call("operations/list", {"fs": fs, "remote": ""})
-        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
-        # D-1066), so the destination asks the daemon whether it still answers instead.
-        # pylint: disable-next=broad-exception-caught  # A silent daemon raises again below.
-        except Exception:  # noqa: BLE001  # A silent daemon raises again below.
-            self._control.call("core/version", {})
-            return False
-        return bool(answer.get("list"))
+        answer = self._listed(fs)
+        return answer is not None and bool(answer.get("list"))
+
+    def _listed(self, fs: str) -> dict[str, object] | None:
+        """List the root of a remote, or give None when the remote does not list."""
+        params = {"fs": fs, "remote": ""}
+        return ask_rclone(self._control, lambda: self._control.call("operations/list", params))
 
     def read_file(
         self, place: BackupPlaceId, medium: MediaId, locked: ProtectedPassword | None
@@ -549,18 +574,12 @@ class RcloneBackupDestination:
         and the card stops counting as backed up (UC-15 E2; D-863).
 
         Raises:
-            Exception: The remote control's own error, when the daemon no longer answers.
+            Exception: The remote control's own error, when rclone ended or stopped answering.
+                The copy stays unknown, so the run fails without judging it (MB16 in
+                docs/design/media.md).
         """
-        try:
-            return self._control.download(fs, f"{MEDIA_FOLDER}/{name}")
-        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
-        # D-1066), so the destination asks the daemon whether it still answers instead.
-        # pylint: disable-next=broad-exception-caught  # A silent daemon raises again below.
-        except Exception:  # noqa: BLE001  # A silent daemon raises again below.
-            # A daemon that stopped answering leaves the copy unknown, so this call's error goes
-            # on to the run, which fails without judging the copy.
-            self._control.call("core/version", {})
-            return None
+        path = f"{MEDIA_FOLDER}/{name}"
+        return ask_rclone(self._control, lambda: self._control.download(fs, path))
 
     def _provider_hashes(
         self, place: BackupPlaceId, fs: str, *, locked: ProtectedPassword | None

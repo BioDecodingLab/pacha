@@ -46,7 +46,7 @@ class StoreByPath(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Protocol)
         """Give the running rclone and rclone's own name of a path.
 
         Raises:
-            CloudStoreError: When no rclone runs, or no signed-in storage holds the path.
+            CloudStoreError: When PACHA has no rclone, or no signed-in storage holds the path.
         """
 
 
@@ -428,7 +428,7 @@ class NamedFolderStore(CloudStore, ProviderHashes, StoreRoom, StoreChanges, Fold
             The control of the rclone that runs with the core, and rclone's name of the path.
 
         Raises:
-            CloudStoreError: Before a founding or a sign-up, when no rclone runs, or when no
+            CloudStoreError: Before a founding or a sign-up, when PACHA has no rclone, or when no
                 signed-in storage holds the path.
         """
         return self._store.rclone_name(self._path_in_storage(path))

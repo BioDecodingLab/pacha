@@ -53,6 +53,9 @@ class FakeControl:
         unreadable: Whether a read fails, as rclone's crypt layer refuses a spoiled locked file.
         answers: Whether the daemon still answers once a read failed.
         unlisted: Whether listing a place fails, as for a disk that is not plugged in.
+        ended: Whether rclone ended during the question that fails. The system reports its end
+            late, so PACHA starts another one only at its next question.
+        address: Where the rclone that runs now listens.
     """
 
     hashes: list[str]
@@ -63,9 +66,13 @@ class FakeControl:
     unreadable: bool = False
     answers: bool = True
     unlisted: bool = False
+    ended: bool = False
+    address: str = "http://127.0.0.1:9/"
 
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
         """Answer the few commands of a backup."""
+        if command == "core/version" and self.ended:
+            self.address = "http://127.0.0.1:10/"
         if command == "core/version" and not self.answers:
             message = "rclone's remote control did not answer"
             raise ConnectionError(message)
@@ -231,6 +238,19 @@ def test_a_read_back_that_finds_the_daemon_silent_raises(tmp_path: Path) -> None
     # The copy's state stays unknown, so the run fails without judging it.
     with pytest.raises(ConnectionError):
         destination.check_copy(place, MEDIUM, fingerprint, OLDER)
+
+
+def test_an_rclone_that_ended_during_a_read_back_judges_no_copy(tmp_path: Path) -> None:
+    control = FakeControl(hashes=[])
+    destination, place = _destination(tmp_path, control, BackupPlaceKind.DISK)
+    fingerprint = MediaDigests.of(CONTENT).fingerprint
+    destination.copy_and_check(place, MEDIUM, CONTENT, None)
+    control.unreadable = True
+    control.ended = True
+
+    # The error of the read-back itself goes on, since the next rclone answers every question.
+    with pytest.raises(FileNotFoundError, match=str(MEDIUM)):
+        destination.check_copy(place, MEDIUM, fingerprint, None)
 
 
 def test_a_place_that_lists_is_connected_and_one_that_fails_or_is_unknown_is_not(

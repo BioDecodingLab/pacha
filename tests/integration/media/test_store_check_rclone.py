@@ -223,6 +223,10 @@ class _ControlThatFailsTheMediaListing:
     def __init__(self, control: RcloneControl) -> None:
         self._control = control
 
+    @property
+    def address(self) -> str:
+        return self._control.address
+
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
         if command == "operations/list" and params.get("remote") == MEDIA_FOLDER:
             message = "the provider did not list the media folder in time"

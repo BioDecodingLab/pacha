@@ -47,6 +47,9 @@ class ScriptedControl:
     hash_lines: list[str] | None = None
     downloaded: list[str] = field(default_factory=list)
 
+    # Where the invented rclone listens, which never ends, so it is no field that a test sets.
+    address = "http://127.0.0.1:9/"
+
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
         """Answer the listing of the root, of the media folder, the stat of a path and a hash."""
         if self.hash_lines is not None and command == "operations/hashsum":

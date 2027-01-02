@@ -14,6 +14,7 @@ import pytest
 from pacha.shared_kernel.identifiers import PersonId, StoragePlaceId
 from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneStorageProvider, RcloneStore
 from pacha.synchronisation.ports import CloudStoreError
+from tests.support.rclones import listening_at
 from tests.support.synchronisation import FakeCloudStore
 
 type Call = tuple[str, dict[str, object]]
@@ -33,7 +34,7 @@ class _RecordingControl(RcloneControl):
     """
 
     def __init__(self, fsinfo: Mapping[str, object], listed: Sequence[object] = ()) -> None:
-        super().__init__("http://127.0.0.1:1/", "password")
+        super().__init__(listening_at("http://127.0.0.1:1/"))
         self._fsinfo = dict(fsinfo)
         self._listed = list(listed)
         self.calls: list[Call] = []

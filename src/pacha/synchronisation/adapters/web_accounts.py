@@ -174,8 +174,8 @@ class WebAccounts:
         """Serve the web storages through a running rclone.
 
         Args:
-            control: The control of the rclone that runs with the core; None when none runs, and
-                then nobody signs in, while the connection still answers.
+            control: The control of the rclone that runs with the core; None when PACHA has none,
+                and then nobody signs in, while the connection still answers.
             outside: The services outside PACHA; this computer's by default.
         """
         self._control = control

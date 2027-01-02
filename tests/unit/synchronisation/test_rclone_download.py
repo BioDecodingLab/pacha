@@ -9,6 +9,7 @@ import requests
 
 from pacha.synchronisation.adapters.rclone import RcloneControl
 from pacha.synchronisation.ports import CloudStoreUnreachableError
+from tests.support.rclones import listening_at
 
 
 @dataclass
@@ -38,7 +39,6 @@ class _Session:
     answer: _Answer
     streamed: list[object] = field(default_factory=list)
     waited: list[object] = field(default_factory=list)
-    auth: object = None
 
     def request(self, method: str, url: str, **options: object) -> _Answer:
         del method, url  # The test reads only the options.
@@ -48,7 +48,7 @@ class _Session:
 
 
 def _control(session: _Session) -> RcloneControl:
-    return RcloneControl("http://127.0.0.1:9/", "invented", cast("requests.Session", session))
+    return RcloneControl(listening_at("http://127.0.0.1:9/"), cast("requests.Session", session))
 
 
 def test_the_file_streams_and_the_connection_closes_when_the_reader_stops_early() -> None:
@@ -80,7 +80,7 @@ def test_a_control_for_a_person_who_waits_gives_up_after_the_seconds_asked(
     # The impatient control opens a session of its own, so one session answers both controls.
     session = _Session(_Answer())
     monkeypatch.setattr(requests, "Session", lambda: session)
-    patient = RcloneControl("http://127.0.0.1:9/", "invented")
+    patient = RcloneControl(listening_at("http://127.0.0.1:9/"))
 
     for control in (patient, patient.giving_up_after(10)):
         with control.downloading("/", "a file") as chunks:

@@ -863,6 +863,8 @@ def test_a_retry_counts_every_file_that_left_when_they_fill_more_than_one_update
 class _SilentAtHashes:
     """rclone over a store that lists each file, then fails while it gives the file's hash."""
 
+    address = "http://127.0.0.1:9/"
+
     def rclone_name(self, path: str) -> tuple["_SilentAtHashes", str]:
         """Give itself and an invented name of a folder."""
         return self, f"invented-drive:{path}"

@@ -240,6 +240,7 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
         port_taken: How many sign-ins still find the page's port taken by another program.
         asks: The setting for which rclone asks first; None when it asks for none.
         silent_on: The command that rclone stops answering.
+        run: The name of this run of rclone, which each start makes anew.
         odd: Answers in a form that rclone does not document, each in place of its command's own.
         shared_drives: The shared drives of the account; None when it has none.
         remotes: The settings of each remote, by its name.
@@ -254,6 +255,7 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
     port_taken: int = 0
     asks: str | None = "config_is_local"
     silent_on: str = ""
+    run: str = "an invented run of rclone"
     odd: Mapping[str, dict[str, object]] = field(default_factory=dict)
     shared_drives: list[dict[str, str]] | None = None
     remotes: dict[str, dict[str, object]] = field(default_factory=dict)
@@ -322,7 +324,7 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
             # Without this option rclone would answer only after the person finished the page.
             assert params["_async"] is True
             self.answer = params
-            return {"jobid": JOB}
+            return {"jobid": JOB, "executeId": self.run}
         # rclone starts a remote of the same name afresh.
         self.remotes[name] = {"type": params["type"], **given}
         option = None if self.asks is None else {"Name": self.asks}
@@ -331,13 +333,15 @@ class SignInRclone(RcloneCalls):  # pylint: disable=too-many-instance-attributes
     def _job(self) -> dict[str, object]:
         if self.port_taken > 0:
             self.port_taken -= 1
-            return {"finished": True, "success": False, "error": _PORT_TAKEN}
+            taken = {"finished": True, "success": False, "error": _PORT_TAKEN}
+            return {"executeId": self.run, **taken}
         finished = self.answered or "config/oauthstop" in self.calls
         # Only a page that the person finished gives a token, so a stopped sign-in fails.
         failure = self.failure or ("" if self.answered else STOPPED)
         if finished and not failure:
             self.remotes["pacha-sign-in"]["token"] = token_text(TOKEN)
         return {
+            "executeId": self.run,
             "finished": finished,
             "success": finished and not failure,
             "error": failure if finished else "",

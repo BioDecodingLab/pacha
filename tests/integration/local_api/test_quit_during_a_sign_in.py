@@ -1,9 +1,10 @@
-"""A core that quits ends the sign-in that a person left open, with a real rclone (D-263, D-264).
+"""What ends the sign-in that a person left open, with a real rclone (D-263, D-264).
 
-The core signs in through its own rclone and opens rclone's page with Linux's opener, which the
-test replaces by a program that notes the page. A web server on the loopback address refuses the
-request without a token in the storage's place, and nobody visits the page, so no test reaches a
-storage (D-1119).
+A core that quits ends it, and so does the end of rclone itself, after which the person signs in
+again through the rclone that the core starts (D-1114). The core opens rclone's page with Linux's
+opener, which the test replaces by a program that notes the page. A web server on the loopback
+address refuses the request without a token in the storage's place, and nobody visits the page, so
+no test reaches a storage (D-1119).
 """
 
 import dataclasses
@@ -32,6 +33,7 @@ from pacha.synchronisation.adapters.rclone import RcloneDaemon
 from pacha.synchronisation.adapters.web_storages import WEB_STORAGES
 from tests.support.network_drive import FakeNetworkDrives
 from tests.support.outside import STOP_SECONDS, ServedCore, served_core
+from tests.support.rclones import StartedRclones, note_rclones
 from tests.support.synchronisation import InMemoryKeyring
 from tests.support.web_server import serve_http
 from tests.support.web_sign_in import PAGE_PORT, WEB_CLIENT, alone_at_rclone_page
@@ -138,7 +140,15 @@ def data(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def core(data: Path, storage: _Storage, monkeypatch: pytest.MonkeyPatch) -> Iterator[ServedCore]:
+def rclones(monkeypatch: pytest.MonkeyPatch) -> StartedRclones:
+    """Note the trial's rclone, which starts first, and then each rclone of the core."""
+    return note_rclones(monkeypatch)
+
+
+@pytest.fixture
+def core(
+    data: Path, storage: _Storage, rclones: StartedRclones, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[ServedCore]:
     """Run a core with a real rclone while only this test may open rclone's page."""
     google = dataclasses.replace(
         WEB_STORAGES[StorageKind.GOOGLE_DRIVE], account_address=storage.address
@@ -156,6 +166,7 @@ def core(data: Path, storage: _Storage, monkeypatch: pytest.MonkeyPatch) -> Iter
         alone_at_rclone_page(trial_rclone),
         served_core(_LAUNCH, data, outside) as served,
     ):
+        assert len(rclones.processes) == 2, "the trial and the core each start one rclone"
         yield served
 
 
@@ -202,3 +213,29 @@ def test_a_core_that_quits_ends_the_sign_in_whose_page_opens_only_afterwards(
         sign_in.close()
 
     assert sign_in.answers == [500]
+
+
+def test_a_sign_in_fails_when_rclone_ends_and_the_next_one_opens_the_page_again(
+    core: ServedCore, storage: _Storage, note: Path, rclones: StartedRclones
+) -> None:
+    storage.answers.set()
+    first = _SignIn(core)
+    second = None
+    try:
+        first.wait_until(note.exists, "the core never opened rclone's page")
+        rclones.end_last()
+        first.thread.join(timeout=_WAIT_SECONDS)
+
+        second = _SignIn(core)
+        second.wait_until(
+            lambda: len(note.read_text(encoding="utf-8").splitlines()) == 2,
+            "the core never opened the page of the second sign-in",
+        )
+        core.stop()
+    finally:
+        first.close()
+        if second is not None:
+            second.close()
+
+    assert first.answers == [503]
+    assert len(rclones.processes) == 3

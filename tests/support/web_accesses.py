@@ -27,6 +27,7 @@ from pacha.synchronisation.adapters.store_changes import (
 from pacha.synchronisation.folder_paths import WholeFolder
 from pacha.synchronisation.ports import CloudStoreUnreachableError
 from tests.support.network_drive import FakeNetworkDrives
+from tests.support.rclones import listening_at
 
 type Entry = dict[str, object]
 """One entry of «permissions», in the storage's own form."""
@@ -413,7 +414,7 @@ class FolderNames(RcloneControl):
 
     def __init__(self) -> None:
         """Hold no address of a real rclone, since ``call`` answers by itself."""
-        super().__init__("http://127.0.0.1:9/", "an-invented-password")
+        super().__init__(listening_at("http://127.0.0.1:9/"))
 
     def call(self, command: str, params: Mapping[str, object]) -> dict[str, object]:
         """Name the folder at a path, which is all that the accesses ask of rclone."""

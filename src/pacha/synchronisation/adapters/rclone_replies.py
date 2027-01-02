@@ -175,18 +175,24 @@ class RcloneQuestion(BaseModel):
 
 
 class StartedJob(BaseModel):
-    """The number of a command that rclone runs in the background."""
+    """A command that rclone runs in the background, by its number and the run of rclone.
+
+    Each run of rclone counts its commands from 1, so the number alone names another command once
+    rclone has started again.
+    """
 
     model_config = _OF_ACCOUNT
 
     job: int = Field(alias="jobid")
+    rclone_run: str = Field(alias="executeId")
 
 
 class JobStatus(BaseModel):
-    """How far a command in the background is, from rclone's «job/status»."""
+    """How far a command in the background is, from rclone's «job/status», and who ran it."""
 
     model_config = _OF_ACCOUNT
 
+    rclone_run: str = Field(alias="executeId")
     finished: bool
     success: bool
     error: str

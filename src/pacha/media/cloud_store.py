@@ -20,7 +20,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from pacha.media.backup_destination import MEDIA_FOLDER, RemoteControl
+from pacha.media.backup_destination import MEDIA_FOLDER, RemoteControl, ask_rclone
 from pacha.media.card_files import CardFile
 from pacha.media.domain import CardMedium
 from pacha.media.store_paths import MediumPaths
@@ -343,19 +343,11 @@ class RcloneCloudStore:
             True when the cloud store answers.
 
         Raises:
-            Exception: The remote control's own error, when the daemon no longer answers.
+            Exception: The remote control's own error, when rclone ended or stopped answering.
         """
-        try:
-            self._control.call(
-                "operations/list", {"fs": self._root(FolderKind.SHARED_FOLDER), "remote": ""}
-            )
-        # The remote control raises Synchronisation's errors, which Media may not import (C14 of
-        # D-1066), so the store asks the daemon whether it still answers instead.
-        # pylint: disable-next=broad-exception-caught  # A silent daemon raises again below.
-        except Exception:  # noqa: BLE001  # A silent daemon raises again below.
-            self._control.call("core/version", {})
-            return False
-        return True
+        params = {"fs": self._root(FolderKind.SHARED_FOLDER), "remote": ""}
+        listed = ask_rclone(self._control, lambda: self._control.call("operations/list", params))
+        return listed is not None
 
     def fetch(self, medium: MediaId) -> bytes:
         """Download a medium's file from the first folder that holds it.

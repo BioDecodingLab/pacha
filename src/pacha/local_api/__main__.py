@@ -8,10 +8,11 @@ core binds the loopback address on a port that the system chooses and writes
 true when the secure store no longer held the key of the local files, so the core began them again
 and the acts that had not left this computer are lost, which the window tells the person (D-880).
 The core stops when the window closes the core's standard input, as it does when PACHA quits, or
-when it receives SIGINT or SIGTERM. Until then its clock starts an exchange every five minutes,
-and it runs one last exchange before it stops (D-565). rclone runs for as long as the core does
-(D-263, D-264). When rclone fails to start, the core logs one line and answers all the same,
-without a cloud store.
+when it receives SIGINT. Until then its clock starts an exchange every five minutes, and it runs
+one last exchange before it stops (D-565). rclone runs for as long as the core does (D-263, D-264).
+A SIGTERM ends the core at once, so no last exchange follows and rclone keeps running. When rclone
+fails to start, the core logs one line and answers all the same, and the next call of the store
+tries again. Once PACHA quits, nothing starts rclone again (D-1114).
 
 With the argument ``--ready-update``, the core starts nothing. It reads the same two variables
 and the public half of the release key, which the window hands it in PACHA_RELEASE_PUBLIC_HALF. It
@@ -47,7 +48,7 @@ from pacha.local_api.outside import OutsideServices, ReplacedServicesError, outs
 from pacha.local_api.running import open_running_core
 from pacha.local_api.shell_releases import UNBUILT, UPDATES_FOLDER
 from pacha.synchronisation.adapters import ADAPTERS
-from pacha.synchronisation.adapters.rclone import RcloneControl, RcloneDaemon
+from pacha.synchronisation.adapters.rclone import RcloneDaemon
 from pacha.synchronisation.adapters.rclone_sign_in import stop_open_sign_in
 from pacha.synchronisation.ports import CloudStoreUnreachableError, SecretStoreError
 
@@ -187,11 +188,14 @@ def serve(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-m
         lock = running.enter_context(data_folder_unlocked(folder, ADAPTERS.secret_store()))
         # rclone starts before the core opens and stops after it closes, so no act of the core
         # meets a store that has gone (D-264). The with block closes in the reverse order.
-        control = _start_rclone(running, outside.rclone, folder / RCLONE_CONFIG)
+        rclone = _start_rclone(running, outside.rclone, folder / RCLONE_CONFIG)
         bound = running.enter_context(bind_loopback_socket())
         core = running.enter_context(
             CoreThread(
-                lambda: open_running_core(folder, outside, feed, control, version), EXCHANGE_TICK
+                lambda: open_running_core(
+                    folder, outside, feed, None if rclone is None else rclone.control, version
+                ),
+                EXCHANGE_TICK,
             )
         )
         # uvicorn's access log would write one line per call into the same file, and its
@@ -206,8 +210,13 @@ def serve(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-m
         server = uvicorn.Server(config)
         ended = threading.Event()
         running.callback(ended.set)
+        if rclone is not None:
+            # A SIGINT ends the server without the end of the window's input, and the last exchange
+            # follows, so this callback covers that way of quitting too (D-1114). A SIGTERM runs no
+            # callback: uvicorn raises it again once the server has stopped, which ends the core.
+            running.callback(rclone.start_no_more)
         threading.Thread(
-            target=_stop_at_end, args=(window_in, core, server, control, ended), daemon=True
+            target=_stop_at_end, args=(window_in, core, server, rclone, ended), daemon=True
         ).start()
         # The window calls as soon as it reads the port, so the socket listens first; its
         # backlog holds those calls until the server accepts them.
@@ -220,29 +229,33 @@ def serve(  # noqa: PLR0913, PLR0917  # pylint: disable=too-many-arguments,too-m
         server.run(sockets=[bound])
 
 
-def _start_rclone(running: ExitStack, program: Path | None, config: Path) -> RcloneControl | None:
-    """Start rclone for as long as the with block of ``running`` lasts.
+def _start_rclone(running: ExitStack, program: Path | None, config: Path) -> RcloneDaemon | None:
+    """Start rclone, and keep it running for as long as the with block of ``running`` lasts.
 
     Only the store's calls need rclone, so a core whose rclone fails to start still opens. Each
-    act on the store then answers 503, and the records wait in the outbox (UC-10 E1, D-591).
+    act on the store then tries again and answers 503 when rclone still does not start, and the
+    records wait in the outbox (UC-10 E1, D-591, D-1114).
     """
     if program is None:
         return None
+    daemon = RcloneDaemon(program, config)
+    # The daemon stops an rclone that only a later call started, so its end waits on the stack even
+    # when this first start fails.
+    running.push(daemon)
     try:
-        return running.enter_context(RcloneDaemon(program, config))
-    except (OSError, CloudStoreUnreachableError) as failure:
-        # An antivirus may remove or block the bundled program. The line holds PACHA's own
-        # message and never rclone's log, where an error in the file of sign-ins could repeat
-        # a token (QA-0).
-        STARTS.error("rclone did not start, so every call of the store fails: %s", failure)
-        return None
+        daemon.ensure_running()
+    except CloudStoreUnreachableError as failure:
+        # The line holds PACHA's own message and never rclone's log, where an error in the file of
+        # sign-ins could repeat a token (QA-0).
+        STARTS.error("rclone did not start, so the next call of the store tries again: %s", failure)
+    return daemon
 
 
 def _stop_at_end(
     window_in: TextIO,
     core: CoreThread,
     server: uvicorn.Server,
-    control: RcloneControl | None,
+    rclone: RcloneDaemon | None,
     ended: threading.Event,
 ) -> None:
     # The window never writes again after the key, so the read returns only at the end.
@@ -252,15 +265,18 @@ def _stop_at_end(
     # a silent store, so its wait shortens before the server starts to end (D-565).
     core.note_quitting()
     server.should_exit = True
-    if control is None:
+    if rclone is None:
         return
+    # The calls below would start an rclone that has ended, and a call that the server took may wait
+    # for one that starts, so the daemon hears of the end first (D-1114).
+    rclone.start_no_more()
     # The server lets the calls that it took finish, and a sign-in would wait up to four minutes
     # for a person who has quit. The window ends the core after ten seconds. A sign-in that waits
     # behind another call, or whose page rclone still prepares, has nothing to stop yet, so the
     # stop repeats until the server has ended.
-    stop_open_sign_in(control)
+    stop_open_sign_in(rclone.control)
     while not ended.wait(_STOP_AGAIN_SECONDS):
-        stop_open_sign_in(control)
+        stop_open_sign_in(rclone.control)
 
 
 def ready_update(environment: Mapping[str, str], out: TextIO) -> int:
