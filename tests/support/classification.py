@@ -102,6 +102,7 @@ def add_current_detector(
     threshold: float | None = 0.2,
     untested: bool = False,
     model: ModelId = DETECTOR,
+    person: FieldValueId | None = None,
 ) -> None:
     """Make a model the current detector of the type of observation, as UC-26 would.
 
@@ -110,6 +111,7 @@ def add_current_detector(
         threshold: The detector's detection threshold (D-965).
         untested: Whether the model is still marked «sin probar» (D-851).
         model: The model.
+        person: The value that the detector's category of a person maps to, or None for none.
     """
     organisation = OrganisationId(uuid.UUID("5c0e8a3b-2f71-4d96-b4a8-e13f6d9c0b27"))
     with own.transaction() as connection:
@@ -122,7 +124,7 @@ def add_current_detector(
                 str(model),
                 int(untested),
                 to_column(frozenset({OBSERVATION_TYPE})),
-                to_column({"animal": ANIMAL}),
+                to_column({"animal": ANIMAL} | ({} if person is None else {"person": person})),
                 str(organisation),
             ),
         )
@@ -228,6 +230,8 @@ class ModelsWorld:
         store: Media's local store, which holds the copies.
         classifications: The run after an import, under test.
         author: The coordinator who imports the cards.
+        run_fields: What a run reads of the observation fields and their values.
+        camera: The media in the order that their camera took them; empty for that of the paths.
     """
 
     folder: Path
@@ -241,10 +245,14 @@ class ModelsWorld:
     store: Path
     classifications: CardClassifications
     author: PersonId
+    run_fields: FakeRunFields
+    camera: list[MediaId]
 
     @classmethod
     @contextlib.contextmanager
-    def open(cls, folder: Path, worker: WorkerPort | None = None) -> Iterator["ModelsWorld"]:
+    def open(  # pylint: disable=too-many-locals  # One local for each part of the world.
+        cls, folder: Path, worker: WorkerPort | None = None
+    ) -> Iterator["ModelsWorld"]:
         """Open a fresh world in a folder, and close its files at the end.
 
         Args:
@@ -265,6 +273,8 @@ class ModelsWorld:
             files = FakeModelFiles({DETECTOR: folder / "detector.onnx"})
             fake = FakeWorker()
             used = fake if worker is None else worker
+            run_fields = FakeRunFields(animals={ANIMAL})
+            camera: list[MediaId] = []
             ports = ClassificationPorts(
                 outbox=outbox,
                 clock=shell.clock,
@@ -275,8 +285,9 @@ class ModelsWorld:
                 model_files=files,
                 media_store=folder / "store",
                 left_out=lambda _sequences: frozenset(),
+                camera_order=lambda _sequences: tuple(camera),
                 journals=folder / "journals",
-                fields=FakeRunFields(animals={ANIMAL}),
+                fields=run_fields,
             )
             yield cls(
                 folder,
@@ -290,6 +301,8 @@ class ModelsWorld:
                 folder / "store",
                 CardClassifications(own, ports),
                 shell.member,
+                run_fields,
+                camera,
             )
 
     @contextlib.contextmanager
@@ -320,8 +333,9 @@ class ModelsWorld:
                 model_files=self.files,
                 media_store=self.store,
                 left_out=lambda _sequences: frozenset(),
+                camera_order=lambda _sequences: tuple(self.camera),
                 journals=self.folder / "journals",
-                fields=FakeRunFields(animals={ANIMAL}),
+                fields=self.run_fields,
             )
             yield own, CardClassifications(own, ports), fake
 

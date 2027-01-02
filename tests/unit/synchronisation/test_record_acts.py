@@ -175,7 +175,7 @@ def _without(key: str) -> dict[str, JsonValue]:
         pytest.param(
             "NotPublicMark",
             {"set_by": None, "lifted_by": None},
-            _all("NotPublicMark", but={"lift_not_public_mark"}),
+            {"record_answer", "record_sequence_answers"},
             id="a mark that nobody lifted",
         ),
         pytest.param("InferenceRun", {"id": _OTHER}, _USUAL_RUNS, id="a run without its settings"),

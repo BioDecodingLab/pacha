@@ -20,11 +20,12 @@ from pacha.models.line_runs import (
     animal_categories,
     box_classifiers,
     flagged,
+    marks_of,
     proposals_of,
     unheld,
 )
 from pacha.models.ports import RunnableModel
-from pacha.models.run_bodies import ModelUseBody, ProposalBody
+from pacha.models.run_bodies import ModelUseBody, ProposalBody, ProposedMarkBody
 from pacha.models.run_fields import RunFields
 from pacha.models.runs import NamedModel, OrderedModel, choices_that_run, models_of_run
 from pacha.models.store import ModelStore
@@ -145,20 +146,24 @@ def sheet_classifiers(
     return box_classifiers(loaded, animal_categories(categories, detector.mapping, animals))
 
 
-def recorded_proposals(fields: RunFields, run: LineRun, now: dt.datetime) -> list[ProposalBody]:
-    """Give the proposals that a finished run records, with the sensitive ones marked.
+def recorded_results(
+    fields: RunFields, run: LineRun, now: dt.datetime
+) -> tuple[list[ProposalBody], list[ProposedMarkBody]]:
+    """Give the proposals that a finished run records, and the marks not public that they set.
 
-    No proposal is recorded of a sequence that its model read again for another model (D-835).
+    A proposal that names a sensitive species carries its mark (D-949). No proposal is recorded of
+    a sequence that its model read again for another model (D-835), so none sets a mark either.
 
     Args:
-        fields: The values that name a sensitive species.
+        fields: What the detector's values stand for, and the values that name a sensitive species.
         run: The run, with what the worker found.
         now: The time the run ends.
 
     Returns:
-        The proposals.
+        The proposals, then one mark for each medium that shows a person or a vehicle (D-966).
     """
-    bodies = unheld(proposals_of(run, now), run.body.model_uses)
+    kinds = fields.kinds_among(set(run.detector.mapping.values()))
+    bodies = unheld(proposals_of(run, now, kinds), run.body.model_uses)
     values = {body.value for body in bodies if body.value is not None}
     sensitive = fields.sensitive_among(values) if values else set()
-    return flagged(bodies, sensitive)
+    return flagged(bodies, sensitive), marks_of(bodies, run.threshold)

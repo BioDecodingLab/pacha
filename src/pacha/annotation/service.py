@@ -78,7 +78,6 @@ from pacha.annotation.consensus.experts import ExpertsInForce
 from pacha.annotation.consensus.field_states import FieldReading, FieldStates
 from pacha.annotation.consensus.finality import finality_requirements
 from pacha.annotation.consensus.limits import ConsensusLimits
-from pacha.annotation.consensus.matching import Rectangle
 from pacha.annotation.consensus.named_species import NAMES_ANOTHER_SPECIES
 from pacha.annotation.consensus.ranges import describe, dropped_sensitive, range_violations
 from pacha.annotation.consensus.taxa import RANKS, shared_group
@@ -307,6 +306,7 @@ from pacha.annotation.individual_reads import HELD_BY_MERGES, IndividualReads, K
 from pacha.annotation.job_values import job_values
 from pacha.annotation.kind_reads import read_answers_on_final_fields
 from pacha.annotation.late_answers import holds_uncountable
+from pacha.annotation.later_proposals import proposals_after_her_answer
 from pacha.annotation.matched_tracks import name_her_tracks, track_counted_on, track_named_by
 from pacha.annotation.merges import individual_kept
 from pacha.annotation.notice_changes import last_change
@@ -358,7 +358,12 @@ from pacha.annotation.rule_reading import values_of
 from pacha.annotation.rule_records import RuleReads
 from pacha.annotation.sequence_fields import field_counted_on
 from pacha.annotation.sequences_left import sequences_to_annotate
-from pacha.annotation.shown_boxes import HiddenBoxes, hidden_boxes, reaches_threshold
+from pacha.annotation.shown_boxes import (
+    HiddenBoxes,
+    RememberedThresholds,
+    hidden_boxes,
+    reaches_threshold,
+)
 from pacha.annotation.standing_reads import StandingReads
 from pacha.annotation.subscriber import find_field_of_a_sequence
 from pacha.annotation.validation_report import ValidationReports
@@ -376,6 +381,7 @@ from pacha.annotation.value_tables import (
 )
 from pacha.annotation.versions import holds_wording, normal_wording
 from pacha.shared_kernel import dtos
+from pacha.shared_kernel.boxes import Rectangle
 from pacha.shared_kernel.dtos import (
     AddresseeNotice,
     AgreementReport,
@@ -684,6 +690,7 @@ from pacha.shared_kernel.identifiers import (
     ThreatCategoryProposalId,
     TrackId,
 )
+from pacha.shared_kernel.model_results import DEFAULT_DETECTION_THRESHOLD
 from pacha.shared_kernel.records import Record, new_record_id, with_random_value
 from pacha.shared_kernel.seen_versions import SeenVersions
 from pacha.shared_kernel.sequence_states import (
@@ -7060,9 +7067,7 @@ class Annotation:
         return SequenceRanking(
             model=models.summary(current.model),
             comparison_model=None if comparison is None else models.summary(comparison.model),
-            detection_threshold=(
-                prioritising.DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold
-            ),
+            detection_threshold=(DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold),
             ranked=ranked,
             proposed_set=tuple(each.sequence for each in ranked[:size]),
         )
@@ -7316,7 +7321,7 @@ class Annotation:
         return ValidationReports(
             self._own.connection,
             self._need(self._reads, "the partition reads").facts_of,
-            prioritising.DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold,
+            DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold,
         ).report(organisation)
 
     def get_value_change_result(
@@ -13920,7 +13925,7 @@ class Annotation:
                     value=row.value,
                     probability=row.probability,
                     detection_threshold=(
-                        prioritising.DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold
+                        DEFAULT_DETECTION_THRESHOLD if threshold is None else threshold
                     ),
                     untested=models.is_untested(row.model),
                 )
@@ -14020,11 +14025,12 @@ class Annotation:
     ) -> tuple[TrackProposalView, ...]:
         """Give the models' proposals of the sequence by track and field, the surest first (A80).
 
-        Another person's recompute stays out (UC-02 V16.2, D-835).
+        Another person's recompute stays out (UC-02 V16.2, D-835), and so does a proposal that
+        came after the viewer's own answer on its field (UC-33 E6, D-247).
         """
         rows = self._own.connection.execute(
             "SELECT s.track, s.field, v.field_value, p.classification_probability, p.proposed_by,"
-            " p.inference_run FROM proposal p JOIN observation o ON o.id = p.id"
+            " p.inference_run, p.id FROM proposal p JOIN observation o ON o.id = p.id"
             " JOIN field_of_a_sequence s ON s.id = o.field_of_a_sequence"
             " JOIN observation_values v ON v.observation = o.id"
             " WHERE s.sequence = ? AND s.track IS NOT NULL"
@@ -14034,6 +14040,7 @@ class Annotation:
         withheld = self._runs_withheld_from(
             viewer, {InferenceRunId(UUID(str(row[5]))) for row in rows}
         )
+        later = self._proposals_after_her_answer(viewer, sequence)
         return tuple(
             TrackProposalView(
                 track=TrackId(UUID(str(row[0]))),
@@ -14044,7 +14051,15 @@ class Annotation:
             )
             for row in rows
             if InferenceRunId(UUID(str(row[5]))) not in withheld
+            and ObservationId(UUID(str(row[6]))) not in later
         )
+
+    def _proposals_after_her_answer(
+        self, person: PersonId, sequence: SequenceId
+    ) -> frozenset[ObservationId]:
+        """Pick the proposals that came after her own answer on their field (UC-33 E6)."""
+        models = self._need(self._models, "the models view")
+        return proposals_after_her_answer(self._own.connection, models, sequence, person)
 
     def _answerable_fields(
         self, asked: Mapping[ObservationFieldId, FieldReaders], roles: frozenset[Role]
@@ -14842,7 +14857,8 @@ class Annotation:
         """Give the fields with the proposals that her screen shows (UC-02 V5.3).
 
         She accepts only what she sees. An animal that the detector's threshold takes off her
-        screen and another person's recompute stay without her answer (UC-26 V3, D-835).
+        screen and another person's recompute stay without her answer (UC-26 V3, D-835). So does a
+        proposal that came after she had answered its field (UC-33 E6).
         """
         emptied = self._hidden_boxes(sequence, annotator).emptied
         work = self._need(self._work, "the unsaved work").open_work(a_assignment.id)
@@ -14850,10 +14866,15 @@ class Annotation:
         withheld = self._runs_withheld_from(
             annotator, (p.inference_run for each in fields for p in each.proposals)
         )
+        later = self._proposals_after_her_answer(annotator, sequence)
         return {
             replace(
                 each,
-                proposals=tuple(p for p in each.proposals if p.inference_run not in withheld),
+                proposals=tuple(
+                    p
+                    for p in each.proposals
+                    if p.inference_run not in withheld and p.id not in later
+                ),
             )
             for each in fields
             if each.track not in left_out
@@ -15655,8 +15676,10 @@ class Annotation:
         sequence's species proposals without a track leave when an animal of the sequence is
         hidden and none without a track stays shown.
         """
+        # One query reads every sequence of its scope, and they share their runs and detectors.
+        models = None if self._models is None else RememberedThresholds(self._models)
         emptied = {
-            sequence: self._hidden_boxes(sequence, coordinator).emptied
+            sequence: hidden_boxes(self._own.connection, models, sequence, coordinator).emptied
             for sequence in {
                 each.proposal.sequence for each in found if each.proposal.track is not None
             }

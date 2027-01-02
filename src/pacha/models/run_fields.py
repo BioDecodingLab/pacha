@@ -6,10 +6,12 @@ three answers decide which models a run holds, which boxes the classifiers read 
 proposals protect a station (D-949, D-980).
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, Self
 
+from pacha.shared_kernel.enumerations import TrackKind
 from pacha.shared_kernel.files import Module
 from pacha.shared_kernel.identifiers import FieldValueId, ObservationFieldId
 from pacha.shared_kernel.views import FieldValueView, FieldView, OwnerFile
@@ -33,6 +35,16 @@ class RunFields(Protocol):
 
         Returns:
             Those that stand for an animal.
+        """
+
+    def kinds_among(self, values: set[FieldValueId]) -> Mapping[FieldValueId, TrackKind]:
+        """Tell which values stand for an animal, a person or a vehicle.
+
+        Args:
+            values: The values that a detector's mapping gives its categories.
+
+        Returns:
+            What each of them stands for; a value that stands for none of the three is left out.
         """
 
     def sensitive_among(self, values: set[FieldValueId]) -> set[FieldValueId]:
@@ -89,6 +101,17 @@ class AnnotationRunFields:
             Those that stand for an animal.
         """
         return self.values.animal_among(values)
+
+    def kinds_among(self, values: set[FieldValueId]) -> Mapping[FieldValueId, TrackKind]:
+        """Tell which values stand for an animal, a person or a vehicle.
+
+        Args:
+            values: The values to look up.
+
+        Returns:
+            What each of them stands for; the others are left out.
+        """
+        return self.values.kinds_among(values)
 
     def sensitive_among(self, values: set[FieldValueId]) -> set[FieldValueId]:
         """Give the values that name a sensitive species (D-949).

@@ -20,7 +20,7 @@ from typing import Final
 import pytest
 
 from pacha.models.errors import NothingLeftToClassify
-from pacha.models.run_bodies import ProposalBody
+from pacha.models.run_bodies import ProposalBody, ProposedTrack
 from pacha.models.run_ports import ScopeMedium, ShellRun
 from pacha.models.worker_messages import Detected, DetectedBox, Ended, JobOutcome
 from pacha.shared_kernel.dtos import (
@@ -35,6 +35,7 @@ from pacha.shared_kernel.enumerations import (
     LeftOutReason,
     StopReason,
     TaskState,
+    TrackKind,
 )
 from pacha.shared_kernel.identifiers import (
     BatchId,
@@ -48,6 +49,7 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
     SurveyId,
+    TrackId,
 )
 from tests.acceptance.steps.scenario import PENDING, Keyword, Step
 from tests.scenario_bindings.models.uc_33_guesses import FLOWS as GUESS_FLOWS
@@ -69,7 +71,7 @@ from tests.support.run_views import one_medium, record_run, use_of
 _REGISTRY: Final[list[tuple[Keyword, re.Pattern[str], Callable[..., None]]]] = []
 _DISPUTED_BLANK: Final = (
     "a task that gives Annotation the models' proposals, so that a new detector's box turns a "
-    "Final blank into a disputed blank (D-247); Annotation stores no proposal of a model yet"
+    "Final blank into a disputed blank (D-247); no reaction opens that review yet"
 )
 _HPC_RESULTS: Final = "record_hpc_inference_run, which reads a run's results from its folder"
 _MAIN_WAITS: Final = (
@@ -450,6 +452,12 @@ class RunWorld:
         self.earlier = ProposalBody(
             id=ObservationId(uuid.uuid4()),
             sequence=self.sequences[0],
+            track=ProposedTrack(
+                id=TrackId(uuid.uuid4()),
+                number=1,
+                kind=TrackKind.ANIMAL,
+                detector=ModelId(uuid.uuid4()),
+            ),
             field=SPECIES,
             value=_PUMA,
             model_category="puma",

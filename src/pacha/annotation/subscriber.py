@@ -79,9 +79,9 @@ from pacha.annotation.batch_recount import AskedFieldRows, CompleteSequences
 from pacha.annotation.batch_versions import BatchVersion, BatchVersionRows
 from pacha.annotation.box_records import (
     BOUNDING_BOX,
-    BOX_ROWS,
     FIELD_OF_A_SEQUENCE,
     TRACK,
+    TRACK_ROWS,
     BoundingBoxHandler,
     FieldOfASequenceHandler,
     TrackHandler,
@@ -216,6 +216,7 @@ from pacha.annotation.media_records import (
 )
 from pacha.annotation.merges import merged_fields
 from pacha.annotation.ports import BatchLimits, ExchangesOfRecords, ModelReads, RolesOnArrival
+from pacha.annotation.proposal_records import PROPOSAL, ProposalHandler, proposed_field
 from pacha.annotation.queue_records import (
     PRIORITISED_SET,
     REVIEW_QUEUE_ENTRY,
@@ -1857,6 +1858,9 @@ JUDGED: Final[Mapping[str, tuple[HandlerFactory[OwnFile], TouchedFields]]] = Map
         # one animal, and the judge then reads their answers together (UC-37, D-366).
         TRACK: (TrackHandler, no_rows),
         BOUNDING_BOX: (BoundingBoxHandler, no_rows),
+        # A model's proposal brings a track with its field and its boxes. A person may have
+        # answered that field in a record that arrived first, which the judge then reads (D-1091).
+        PROPOSAL: (ProposalHandler, proposed_field),
     }
 )
 
@@ -1887,17 +1891,19 @@ def judged_handlers(
     Returns:
         One factory per record type of ``JUDGED``.
     """
-    # The answer, the field row, the version of a field and the decision on late answers read a
-    # role at an arrival, so they get their readers here (C12 of D-1066). A change of readers and a
-    # blanking of answers count from an author who was a coordinator at the arrival (UC-43 V5, V7,
-    # QA-5, D-190). The arrival check refuses them from anyone else first, and the handlers are a
-    # second guard. A doubt that names nobody passes its field on, and may arrive after the end of
-    # its author's holding, so a message's arrival marks the field again (UC-19 V4, D-941, D-1091).
+    # The answer, the two records that make a field row, the version of a field and the decision on
+    # late answers read a role at an arrival, so they get their readers here (C12 of D-1066). A
+    # change of readers and a blanking of answers count from an author who was a coordinator at the
+    # arrival (UC-43 V5, V7, QA-5, D-190). The arrival check refuses them from anyone else first,
+    # and the handlers are a second guard. A doubt that names nobody passes its field on, and may
+    # arrive after the end of its author's holding, so a message's arrival marks the field again
+    # (UC-19 V4, D-941, D-1091).
     # The box of a correction counts only from an active expert (UC-18 E6). Every other entry comes
     # from the table as it is.
     factories = {kind: factory for kind, (factory, _) in JUDGED.items()}
     factories[ANSWER] = _answer_handler(coordinators, people, experts)
     factories[FIELD_OF_A_SEQUENCE] = partial(FieldOfASequenceHandler, people=people)
+    factories[PROPOSAL] = partial(ProposalHandler, people=people)
     factories[OBSERVATION_FIELD] = partial(ObservationFieldHandler, coordinators=coordinators)
     factories[LATE_ACTS_DECISION] = partial(_decision_handler, experts=experts)
     factories[MESSAGE] = partial(ExpertsLeft.over, MessageHandler, message_rows, experts=experts)
@@ -2035,6 +2041,9 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
             (
                 "partition_lock",
                 "removal_record",
+                "bounding_box",
+                # Models and datasets writes each proposal as a record (D-1056).
+                "proposal",
                 "batch",
                 "annotation_batch",
                 "annotation_batch_asked_fields",
@@ -2097,7 +2106,7 @@ REBUILT: Final[Mapping[str, DerivedRows]] = MappingProxyType(
             ),
             EVERY_ROW,
         ),
-        "bounding_box": BOX_ROWS,
+        "track": TRACK_ROWS,
     }
 )
 

@@ -106,7 +106,7 @@
   "ModelRemoval": {"roles": ["ML practitioner"], "any_person": false},
   "ModelTiming": {"roles": ["expert"], "any_person": false},
   "NamedView": {"roles": ["expert"], "any_person": false},
-  "NotPublicMark": {"roles": ["annotator", "expert", "specialist", "coordinator"], "any_person": false},
+  "NotPublicMark": {"roles": ["annotator", "expert", "specialist", "coordinator", "ML practitioner"], "any_person": false},
   "Notice row": {"roles": [], "any_person": true},
   "NumberFieldSetting": {"roles": ["expert", "coordinator"], "any_person": false},
   "ObservationField": {"roles": ["expert", "coordinator"], "any_person": false},

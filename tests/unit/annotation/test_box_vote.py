@@ -22,8 +22,8 @@ from pacha.annotation.consensus.box_vote import (
     median_side,
     spans_in_force,
 )
-from pacha.annotation.consensus.matching import Frame, Rectangle
 from pacha.annotation.consensus.rule import Points, points_of
+from pacha.shared_kernel.boxes import Frame, Rectangle
 from pacha.shared_kernel.identifiers import MediaId, PersonId
 
 PHOTO: Frame = (MediaId(uuid.UUID(int=1)), None)

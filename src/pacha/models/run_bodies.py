@@ -1,7 +1,8 @@
-"""The bodies of the records that a run of the models writes: InferenceRun and Proposal.
+"""The bodies of the records that a run of the models writes: InferenceRun, Proposal and mark.
 
 A run writes an InferenceRun record when it starts and one when it ends, and a Proposal record
-for each value that a model proposes for a field of a sequence (pacha.models.classification).
+for each value that a model proposes for a field of a track (pacha.models.classification). It also
+writes a NotPublicMark record for each medium on which it found a person or a vehicle (D-966).
 The subscriber of Models and datasets reads the InferenceRun body into the module's file, and
 Annotation and the Field register read the Proposal body (D-1056, D-949).
 """
@@ -12,7 +13,7 @@ from typing import Annotated, Final
 from pydantic import Field
 
 from pacha.shared_kernel.dtos import Box
-from pacha.shared_kernel.enumerations import InferenceRunState, ModelUseRole, StopReason
+from pacha.shared_kernel.enumerations import InferenceRunState, ModelUseRole, StopReason, TrackKind
 from pacha.shared_kernel.frozen import FrozenModel
 from pacha.shared_kernel.identifiers import (
     BatchId,
@@ -27,10 +28,11 @@ from pacha.shared_kernel.identifiers import (
     PersonId,
     SequenceId,
     SurveyId,
+    TrackId,
 )
 
 RECORD_VERSION: Final = 1
-"""The version of the InferenceRun and Proposal records that this module writes (D-1093)."""
+"""The version of the records of a run that this module writes (D-1093)."""
 
 type Flag = Annotated[int, Field(ge=0, le=1)]
 """A flag as a record's body keeps it, 1 for true and 0 for false, which the Field register reads.
@@ -130,8 +132,25 @@ class ProposedBox(FrozenModel):
     score: float
 
 
+class ProposedTrack(FrozenModel):
+    """The track that a proposal names: one animal, person or vehicle of the sequence (D-288).
+
+    Attributes:
+        id: The track, whose identifier every run of its detector gives alike
+            (pacha.models.found_tracks).
+        number: The track's number in the sequence, 1 for the track with the surest box.
+        kind: What the detector's category stands for.
+        detector: The detector that found the track. Its own proposal brings the boxes.
+    """
+
+    id: TrackId
+    number: int
+    kind: TrackKind
+    detector: ModelId
+
+
 class ProposalBody(FrozenModel):
-    """The body of a Proposal record: one value that a model proposes for one field of a sequence.
+    """The body of a Proposal record: one value that a model proposes for one field of a track.
 
     Annotation keeps the proposal as an observation of the sequence (concept C113). To protect
     stations (D-949), the Field register reads ``sequence``, ``field``, ``value``, ``proposed_by``,
@@ -140,21 +159,24 @@ class ProposalBody(FrozenModel):
     Attributes:
         id: The proposal, as Annotation's observation.
         sequence: The sequence.
+        track: The track that the value describes.
         field: The model's job, the field it proposes a value for.
         value: The field's value that the model's mapping gives the category, or None.
         model_category: The category as the model names it.
-        classification_probability: The best score of the category's boxes (D-130): the
-            detector's score, or for a species model its probability for the category.
+        classification_probability: How sure the model is (D-130): for the detector the best
+            score of the track's boxes, and for a classifier the category's mean probability over
+            the track's crops (D-460).
         classification_timestamp: When the run wrote the proposal.
         proposed_by: The model.
         inference_run: The run.
-        boxes: Every box of the category in the sequence's media, best score first.
+        boxes: Every box of the track, best score first.
         names_sensitive_species: 1 when the value names a species that the rule in force marks
             sensitive at the moment of the guess (D-949).
     """
 
     id: ObservationId
     sequence: SequenceId
+    track: ProposedTrack
     field: ObservationFieldId
     value: FieldValueId | None
     model_category: str
@@ -164,3 +186,18 @@ class ProposalBody(FrozenModel):
     inference_run: InferenceRunId
     boxes: tuple[ProposedBox, ...]
     names_sensitive_species: Flag
+
+
+class ProposedMarkBody(FrozenModel):
+    """The body of a NotPublicMark record that a proposal sets (UC-02 V8, D-966).
+
+    Attributes:
+        medium: The medium that shows a person or a vehicle.
+        set_by: The detector's proposal that found it.
+        inference_run: The run of that proposal. The arrival check reads this key to tell the mark
+            from an answer's, since an ML practitioner starts runs and gives no answer (UC-33).
+    """
+
+    medium: MediaId
+    set_by: ObservationId
+    inference_run: InferenceRunId

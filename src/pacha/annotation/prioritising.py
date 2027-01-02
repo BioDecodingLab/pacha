@@ -28,9 +28,6 @@ from pacha.shared_kernel.identifiers import (
 )
 from pacha.shared_kernel.views import identifier_list
 
-DEFAULT_DETECTION_THRESHOLD: Final = 0.2
-"""The detection threshold of a detector whose expert set none (D-965)."""
-
 _HELD_BY_A_BATCH: Final = (
     "SELECT m.sequence, m.batch FROM batch_membership m JOIN batch b ON b.id = m.batch"
     " JOIN annotation_batch a ON a.id = b.id WHERE m.held = 1 AND b.state = ?"

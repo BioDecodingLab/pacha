@@ -42,6 +42,7 @@ from pacha.annotation.domain import (
 from pacha.annotation.held_boxes import HeldBoxes
 from pacha.annotation.late_answers import LATE_ACTS_DECISION
 from pacha.annotation.ports import ModelReads
+from pacha.annotation.proposal_records import PROPOSAL
 from pacha.annotation.sequence_fields import (
     count_rows_elsewhere,
     count_rows_where_named,
@@ -69,6 +70,7 @@ _OF_A_TRACK: Final = frozenset(
         FieldOfASequence.record_type,
         BoundingBox.record_type,
         Answer.record_type,
+        PROPOSAL,
     }
 )
 """The records whose body names the sequence of the track that they work on."""

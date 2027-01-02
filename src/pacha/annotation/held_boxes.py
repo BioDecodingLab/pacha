@@ -14,10 +14,10 @@ from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from typing import Final
 
-from pacha.annotation.consensus.matching import Frame, Rectangle
 from pacha.annotation.consensus.whole_answers import BLANKS_OF_SEQUENCE, IS_WITHDRAWN
 from pacha.annotation.ports import ModelReads
 from pacha.annotation.shown_boxes import hidden_boxes
+from pacha.shared_kernel.boxes import Frame, Rectangle
 from pacha.shared_kernel.enumerations import BoxKind
 from pacha.shared_kernel.identifiers import BoundingBoxId, MediaId, PersonId, SequenceId, TrackId
 

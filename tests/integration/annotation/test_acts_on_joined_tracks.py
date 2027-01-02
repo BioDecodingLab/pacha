@@ -269,13 +269,25 @@ def test_the_work_that_she_kept_on_her_track_shows_on_the_animal_after_the_match
         assert [(track.track, track.field_answers) for track in shown.tracks] == [(stays, (kept,))]
 
 
-def _seed_joined_track(world: PartitionWorld, person: PersonId, stays: TrackId) -> TrackId:
-    """Seed a track that a person drew and answered, and that counts on another one."""
+def _seed_joined_track(
+    world: PartitionWorld,
+    person: PersonId,
+    stays: TrackId,
+    *,
+    unanswered: ObservationFieldId | None = None,
+) -> TrackId:
+    """Seed a track that a person drew and answered, and that counts on another one.
+
+    Her answer arrives before every row that a test seeds by hand, so a proposal on the field that
+    she answered would stay off her screen (UC-33 E6). The unanswered field keeps its proposal.
+    """
     ((sequence, asked, counted_on),) = world.rows(
         "SELECT sequence, field, id FROM field_of_a_sequence WHERE track = ? AND field NOT IN"
-        " (SELECT id FROM observation_field WHERE kind = ?) ORDER BY id LIMIT 1",
+        " (SELECT id FROM observation_field WHERE kind = ?) AND field <> ?"
+        " ORDER BY id LIMIT 1",
         str(stays),
         FieldKind.INDIVIDUAL.value,
+        "" if unanswered is None else str(unanswered),
     )
     where, field = SequenceId(uuid.UUID(str(sequence))), ObservationFieldId(uuid.UUID(str(asked)))
     joined = TrackId(uuid.uuid4())
@@ -317,7 +329,7 @@ def test_an_accepted_proposal_names_her_own_track(tmp_path: Path, shown: str) ->
     with PartitionWorld.open(tmp_path) as world:
         scene = AnswerScene.take(world)
         scene.propose(scene.values[0], 0.92, ModelId(uuid.UUID(int=101)))
-        joined = _seed_joined_track(world, scene.holder, scene.track)
+        joined = _seed_joined_track(world, scene.holder, scene.track, unanswered=scene.listed)
         acceptance = ProposalAcceptance(
             scope=AcceptanceScope.ONE_VALUE,
             track=scene.track if shown == "S" else joined,

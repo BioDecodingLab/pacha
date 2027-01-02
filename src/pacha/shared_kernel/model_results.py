@@ -9,9 +9,12 @@ made a proposal.
 import datetime as dt
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Final, Protocol
 
 from pacha.shared_kernel.identifiers import FieldValueId, ModelId, ObservationId, PersonId
+
+DEFAULT_DETECTION_THRESHOLD: Final = 0.2
+"""The detection threshold of a detector whose expert set none (D-965)."""
 
 type AutomatedCategories = Mapping[ModelId, Mapping[FieldValueId, float]]
 """The categories that each model labels by itself, each with its threshold.

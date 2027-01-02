@@ -22,10 +22,12 @@ retry from the report and one from the list continue the same task (UC-50 V2). `
 that task in step with the run's records (pacha.models.run_tasks).
 
 A run writes its proposals only once the worker has finished every medium, because a cancelled
-task is discarded whole (D-570). Without a tracker, a sequence gets one proposal for each
-category that the detector found in it, with every box of that category and the best score as
-its probability (D-130). The species model, the models of turned-on fields and the comparison
-model read the detector's animal boxes and give their proposals the same way (UC-33 V1).
+task is discarded whole (D-570). The boxes of a sequence become tracks, one for each animal, person
+or vehicle (D-288, pacha.models.found_tracks). Each track gets the detector's proposal, with its
+boxes and its best score (D-130). The species model, the models of turned-on fields and the
+comparison model read the detector's animal boxes, and each proposes one value for the track
+(UC-33 V1, D-460). In the same save, the run marks as not public each medium on which a person or
+a vehicle shows (UC-02 V8, D-966).
 
 The same line serves the runs that a person starts in UC-33 and the recompute of one sequence in
 UC-02 V16 (``start``), and their cancel and retry (``cancel``, ``retry``). ``RunJournals`` keeps
@@ -74,7 +76,7 @@ from pacha.models.run_journal import RunJournals
 from pacha.models.run_models import (
     model_use,
     planned_models,
-    recorded_proposals,
+    recorded_results,
     sheet_classifiers,
     with_read_again,
 )
@@ -152,6 +154,8 @@ class ClassificationPorts:
         model_files: The weights, settings and categories of each stored model.
         media_store: The folder of Media's local store, which holds one folder per card (TC-11).
         left_out: The media of some sequences that no run reads (D-956).
+        camera_order: The media of some sequences in the order that their camera took them, which
+            the joining of the boxes into tracks follows (D-478).
         journals: The folder of the run journals, one file for each run that works on this
             computer (QA-4).
         fields: The fields whose models run and the values that Annotation knows (D-1038).
@@ -166,6 +170,7 @@ class ClassificationPorts:
     model_files: ModelFilesPort
     media_store: Path
     left_out: Callable[[Sequence[SequenceId]], Collection[MediaId]]
+    camera_order: Callable[[Sequence[SequenceId]], Sequence[MediaId]]
     journals: Path
     fields: RunFields
 
@@ -201,7 +206,7 @@ class CardClassifications:
         self._timings = TimingStore(own)
         self._records = RunRecords(own, ports.outbox)
         self._tasks = RunTasks(own, ports.work)
-        self._media = LineMedia(own, ports.media_store, ports.left_out)
+        self._media = LineMedia(own, ports.media_store, ports.left_out, ports.camera_order)
         self._runs: dict[str, LineRun] = {}
         self._queued: deque[LineRun] = deque()
         self._last_launch_taken_up = False
@@ -910,13 +915,14 @@ class CardClassifications:
     def _end(self, run: LineRun, ended: Ended) -> None:
         now = self._ports.clock.now()
         if ended.outcome is JobOutcome.FINISHED and not run.stopping:
-            proposals = [
-                self._record("Proposal", run.author, body)
-                for body in recorded_proposals(self._ports.fields, run, now)
-            ]
+            proposed, marked = recorded_results(self._ports.fields, run, now)
+            proposals = [self._record("Proposal", run.author, body) for body in proposed]
+            # Each mark is a record of its own, because a coordinator's lift names the record that
+            # it replaces (UC-11 V5).
+            marks = [self._record("NotPublicMark", run.author, body) for body in marked]
             covered = tuple(sorted(run.read, key=str))
             closing = self._closed(run, InferenceRunState.FINISHED, None, covered)
-            self._records.save(*proposals, closing)
+            self._records.save(*proposals, *marks, closing)
             self._tasks.end(run, finished)
             return
         # The record keeps the enumeration's value, which the queries of UC-33 and UC-40 read

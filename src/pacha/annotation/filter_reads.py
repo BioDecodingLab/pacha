@@ -13,12 +13,11 @@ import json
 import sqlite3
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
 from pacha.annotation.domain import JudgedProposal, NamedValues, unite_by_sequence
-from pacha.shared_kernel.enumerations import FieldKind, TrackKind
+from pacha.shared_kernel.enumerations import FieldKind
 from pacha.shared_kernel.identifiers import (
     FieldValueId,
     InferenceRunId,
@@ -27,12 +26,8 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TrackId,
 )
+from pacha.shared_kernel.views import KIND_OF_TERM
 
-# The Camtrap DP terms of the observation type that name a kind of track (D-083). The blank's term
-# names none, since a blank sequence holds no track.
-_KIND_OF_TERM: Final = MappingProxyType(
-    {"animal": TrackKind.ANIMAL, "human": TrackKind.PERSON, "vehicle": TrackKind.VEHICLE}
-)
 _SPECIES_FIELDS: Final = "SELECT id FROM observation_field WHERE kind = ?"
 _TYPE_FIELDS: Final = "SELECT DISTINCT field FROM field_value WHERE camtrap_term = 'blank'"
 # A person may remove an animal or join it to another, and the sequence then no longer holds it,
@@ -176,7 +171,7 @@ class FilterRows:
 def _named(value: object, term: object, *, is_species: bool) -> NamedValues:
     if is_species:
         return NamedValues(species=frozenset({str(value)}))
-    kind = _KIND_OF_TERM.get(str(term))
+    kind = KIND_OF_TERM.get(str(term))
     return NamedValues() if kind is None else NamedValues(types=frozenset({kind}))
 
 

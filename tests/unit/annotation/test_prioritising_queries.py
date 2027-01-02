@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from pacha.annotation.errors import NoCurrentSpeciesModel, NothingToPrioritise, SequencesLackResults
-from pacha.annotation.prioritising import DEFAULT_DETECTION_THRESHOLD, held_among
+from pacha.annotation.prioritising import held_among
 from pacha.shared_kernel.dtos import (
     ExclusionCount,
     RankedSequence,
@@ -17,6 +17,7 @@ from pacha.shared_kernel.dtos import (
 from pacha.shared_kernel.enumerations import RankingExclusionReason, Role
 from pacha.shared_kernel.errors import InvalidInputError
 from pacha.shared_kernel.identifiers import ModelId, SequenceId
+from pacha.shared_kernel.model_results import DEFAULT_DETECTION_THRESHOLD
 from tests.support.annotation import PartitionWorld
 from tests.support.annotation_models import FakeModels, a_model
 from tests.support.ranking_queries import RankingScene

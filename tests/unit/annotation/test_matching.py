@@ -12,7 +12,8 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from pacha.annotation.consensus.matching import Frame, Rectangle, TrackWork, match_tracks
+from pacha.annotation.consensus.matching import TrackWork, match_tracks
+from pacha.shared_kernel.boxes import Frame, Rectangle
 from pacha.shared_kernel.identifiers import MediaId, PersonId, RecordId, TrackId
 from pacha.shared_kernel.values import ArrivalKey
 from tests.support.bus import stamp_at

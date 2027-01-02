@@ -15,12 +15,10 @@ import datetime as dt
 import functools
 import sqlite3
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Protocol
 
-from pacha.annotation.ports import ModelReads
-from pacha.annotation.prioritising import DEFAULT_DETECTION_THRESHOLD
 from pacha.shared_kernel.enumerations import BoxKind
 from pacha.shared_kernel.identifiers import (
     BoundingBoxId,
@@ -30,7 +28,7 @@ from pacha.shared_kernel.identifiers import (
     SequenceId,
     TrackId,
 )
-from pacha.shared_kernel.model_results import RunSettings
+from pacha.shared_kernel.model_results import DEFAULT_DETECTION_THRESHOLD, RunSettings
 from pacha.shared_kernel.views import identifier_list
 
 # The boxes that a model's proposal holds. A person's answer keeps its own rows, so this join
@@ -59,6 +57,45 @@ _EMPTIED: Final = (
     " AND b.id NOT IN (SELECT removed FROM removal_record)"
     " GROUP BY b.track HAVING MIN(b.id IN (SELECT value FROM json_each(?))) = 1"
 )
+
+
+class ThresholdReads(Protocol):
+    """The two reads of Models and datasets that judge a box."""
+
+    def run_settings(self, runs: Iterable[InferenceRunId]) -> Mapping[InferenceRunId, RunSettings]:
+        """Give how each run was made; an unknown run is left out."""
+
+    def detection_threshold_at(self, detector: ModelId, at: dt.datetime | None) -> float | None:
+        """Give the detector's threshold in force at a moment, or now for None."""
+
+
+class RememberedThresholds:
+    """Asks Models and datasets for each run and each threshold once, for one query.
+
+    Every read opens the file of Models and datasets, about 9 ms on a loaded computer, and the
+    sequences of a card share their run and their detector (QA-6). An object lives as long as one
+    query, because an expert may set another threshold before the next (UC-26 V3).
+    """
+
+    def __init__(self, models: ThresholdReads) -> None:
+        """Keep the view that the first question about each run and threshold reaches."""
+        self._models = models
+        self._runs: dict[InferenceRunId, RunSettings | None] = {}
+        self._threshold_at = functools.cache(models.detection_threshold_at)
+
+    def run_settings(self, runs: Iterable[InferenceRunId]) -> dict[InferenceRunId, RunSettings]:
+        """Give how each run was made; an unknown run is left out."""
+        asked = set(runs)
+        unread = asked - self._runs.keys()
+        if unread:
+            found = self._models.run_settings(unread)
+            self._runs |= {run: found.get(run) for run in unread}
+        known = ((run, self._runs[run]) for run in asked)
+        return {run: settings for run, settings in known if settings is not None}
+
+    def detection_threshold_at(self, detector: ModelId, at: dt.datetime | None) -> float | None:
+        """Give the detector's threshold in force at a moment, or now for None."""
+        return self._threshold_at(detector, at)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +129,7 @@ class _ModelBox:
 
 def hidden_boxes(
     connection: sqlite3.Connection,
-    models: ModelReads | None,
+    models: ThresholdReads | None,
     sequence: SequenceId,
     viewer: PersonId,
     *,

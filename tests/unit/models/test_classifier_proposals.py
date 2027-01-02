@@ -70,10 +70,12 @@ def _species_model(world: ModelsWorld, detector: ModelId, name: str) -> ModelId:
     )
 
 
-def _box(score: float, *rankings: tuple[int, tuple[tuple[str, float], ...]]) -> DetectedBox:
+def _box(
+    score: float, *rankings: tuple[int, tuple[tuple[str, float], ...]], left: float = 0.1
+) -> DetectedBox:
     """Give an animal box with the ranking of each classifier, its most probable category first."""
     return DetectedBox(
-        box=Box(bbox_x=0.1, bbox_y=0.2, bbox_width=0.3, bbox_height=0.4),
+        box=Box(bbox_x=left, bbox_y=0.2, bbox_width=0.3, bbox_height=0.4),
         category=0,
         score=score,
         rankings=tuple(
@@ -126,7 +128,7 @@ def _last_run(world: ModelsWorld) -> InferenceRunBody:
     return InferenceRunBody.model_validate_json(json.dumps(record.body))
 
 
-def test_each_model_gives_one_proposal_per_sequence_and_category_with_its_best_probability(
+def test_each_model_names_each_animal_once_by_the_mean_over_its_photos(
     tmp_path: Path,
 ) -> None:
     with ModelsWorld.open(tmp_path, accepting=True) as world:
@@ -142,6 +144,7 @@ def test_each_model_gives_one_proposal_per_sequence_and_category_with_its_best_p
         first, second = sheet.media_paths
         of_species = _position(world, sheet, species)
         of_other = _position(world, sheet, other)
+        # One animal stands still on both photos, and a second one appears beside it on the second.
         _deliver(
             world,
             sheet,
@@ -157,14 +160,14 @@ def test_each_model_gives_one_proposal_per_sequence_and_category_with_its_best_p
             sheet,
             second,
             _box(0.9, (of_species, ((_CATEGORIES[0], 0.88), (_CATEGORIES[1], 0.1)))),
-            _box(0.8, (of_species, ((_CATEGORIES[1], 0.71), (_CATEGORIES[0], 0.2)))),
+            _box(0.8, (of_species, ((_CATEGORIES[1], 0.71), (_CATEGORIES[0], 0.2))), left=0.6),
         )
         _end(world, sheet)
 
         # The classifiers read the boxes of animals only, the detector's first category.
         assert [classifier.detector_categories for classifier in sheet.classifiers] == [(0,), (0,)]
         classified = [body for body in _proposals(world) if body.proposed_by != detector]
-        guesses = {
+        guesses = [
             (
                 body.proposed_by,
                 body.field,
@@ -173,13 +176,15 @@ def test_each_model_gives_one_proposal_per_sequence_and_category_with_its_best_p
                 body.names_sensitive_species,
                 tuple(box.score for box in body.boxes),
             )
-            for body in classified
-        }
-        assert guesses == {
-            (species, SPECIES, _MAZAMA, 0.88, 1, (0.9, 0.7)),
+            for body in sorted(
+                classified, key=lambda body: (body.track.number, body.proposed_by != species)
+            )
+        ]
+        assert guesses == [
+            (species, SPECIES, _MAZAMA, pytest.approx(0.74), 1, (0.9, 0.7)),
+            (other, SPECIES, _MAZAMA, 0.5, 1, (0.9, 0.7)),
             (species, SPECIES, None, 0.71, 0, (0.8,)),
-            (other, SPECIES, _MAZAMA, 0.5, 1, (0.7,)),
-        }
+        ]
         # Both models named the deer in this sequence, and each proposal keeps its own record.
         assert len({body.id for body in classified}) == len(classified)
 

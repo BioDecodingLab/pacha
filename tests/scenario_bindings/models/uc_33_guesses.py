@@ -29,6 +29,7 @@ from pacha.shared_kernel.dtos import (
     Box,
     CategoryMapping,
     InferenceRequest,
+    TrackProposalView,
 )
 from pacha.shared_kernel.enumerations import (
     FileState,
@@ -77,8 +78,8 @@ _SPECIES_VALUES: Final = {
 _CARD_SIZE: Final = 50
 _BOX: Final = Box(bbox_x=0.1, bbox_y=0.2, bbox_width=0.3, bbox_height=0.4)
 _FIELD_ROW: Final = (
-    "SELECT state, round(lead, 2) FROM field_of_a_sequence"
-    " WHERE sequence = ? AND field = ? AND track IS NOT NULL"
+    "SELECT state, round(lead, 2) FROM field_of_a_sequence WHERE sequence = ? AND field = ?"
+    " AND id IN (SELECT field_of_a_sequence FROM observation WHERE id IN (SELECT id FROM answer))"
 )
 
 
@@ -91,6 +92,7 @@ class GuessSteps:  # pylint: disable=too-many-instance-attributes  # One per thi
         models: Each model by the name and version that the steps give it.
         annotation: Annotation's world, once a step needs it.
         answers: The annotators' batch over the card, once they answered.
+        hugo: The second annotator of that batch, who answered the even sequences.
         register: The Field register's world, once a step needs it.
         fields_before: Annotation's rows of fields before the proposals reached it.
         guess: The sequence of the proposal that the last step spoke of.
@@ -101,6 +103,7 @@ class GuessSteps:  # pylint: disable=too-many-instance-attributes  # One per thi
     models: dict[str, ModelId] = dataclasses.field(default_factory=dict)
     annotation: PartitionWorld | None = None
     answers: AnswerScene | None = None
+    hugo: PersonId = dataclasses.field(default_factory=lambda: PersonId(uuid.uuid4()))
     register: RegisterScene | None = None
     fields_before: list[tuple[object, ...]] = dataclasses.field(default_factory=list)
     guess: int = 0
@@ -352,6 +355,7 @@ class GuessSteps:  # pylint: disable=too-many-instance-attributes  # One per thi
         others = BatchScene(self.annotation)
         hugo = others.person("Hugo", Role.ANNOTATOR)
         self.annotation.service.take_batch(hugo, scene.offer.batch)
+        self.hugo = hugo
         hugos = AssignmentId(others.written()[-1].identifier)
         scene.record()  # Sara's Tremarctos ornatus on sequence 31, the scene's own.
         for number, sequence in enumerate(self.run.sequences, start=1):
@@ -436,17 +440,37 @@ class GuessSteps:  # pylint: disable=too-many-instance-attributes  # One per thi
             map(str, self.run.sequences)
         )
         assert self.annotation is not None
-        self.fields_before = self.annotation.rows("SELECT * FROM field_of_a_sequence ORDER BY id")
-        self.annotation.arrive(*records)
+        self.fields_before = self._answered_fields()
+        # The two modules' test worlds give the species field two identifiers, so the records take
+        # Annotation's here.
+        listed = str(self._scene().listed)
+        self.annotation.arrive(
+            *(made.model_copy(update={"body": {**made.body, "field": listed}}) for made in records)
+        )
 
     def _annotators_see_none(self) -> None:
-        """Read that Annotation holds no proposal of the run, so no screen of theirs can.
+        """Read each sequence as the annotator who answered it, and as one who did not."""
+        sara, hugo = self._scene().holder, self.hugo
+        for number in range(1, _CARD_SIZE + 1):
+            hers = number % 2 == 1  # Sara answered the odd sequences, and Hugo the even ones.
+            assert not self._proposals_seen_by(sara if hers else hugo, number)
+            # The other one reads the proposal, so it is there to be hidden.
+            assert len(self._proposals_seen_by(hugo if hers else sara, number)) == 1
 
-        The step proves only that Annotation stores no proposal of a model yet. The task that
-        stores the proposals replaces it with a read of what each annotator sees.
-        """
+    def _proposals_seen_by(self, person: PersonId, number: int) -> tuple[TrackProposalView, ...]:
+        """Read what the annotation screen gives a person of the models' proposals."""
+        service = self._scene().world.service
+        return service._proposals_of(  # noqa: SLF001  # pylint: disable=protected-access  # No operation shows an answered sequence.
+            self._sequence(number), person
+        )
+
+    def _answered_fields(self) -> list[tuple[object, ...]]:
+        """Read the fields of the tracks that people answered; the new tracks bring others."""
         assert self.annotation is not None
-        assert not self.annotation.rows("SELECT 1 FROM proposal")
+        return self.annotation.rows(
+            "SELECT * FROM field_of_a_sequence WHERE id IN (SELECT field_of_a_sequence"
+            " FROM observation o JOIN answer a ON a.id = o.id) ORDER BY id"
+        )
 
     def _record_of(self, number: int) -> Record:
         (made,) = [
@@ -493,8 +517,7 @@ class GuessSteps:  # pylint: disable=too-many-instance-attributes  # One per thi
 
     def _no_field_changed(self) -> None:
         assert self.annotation is not None
-        now = self.annotation.rows("SELECT * FROM field_of_a_sequence ORDER BY id")
-        assert now == self.fields_before
+        assert self._answered_fields() == self.fields_before
         # The run of v4 wrote no record that could count as an answer.
         written = self.run.world.outbox.waiting.made[self.made_before :]
         assert {made.type for made in written} == {"InferenceRun", "Proposal"}

@@ -1,9 +1,11 @@
 """What the line of inference runs holds in memory of each run, and the proposals that a run gives.
 
 The line itself, which starts, queues and ends the runs, is in ``pacha.models.classification``.
-A run that waits or works keeps here its job sheet, its media, the boxes that the detector found
-so far and what each classifier named them, until its end turns them into Proposal records (D-833,
-D-130). The classifiers of a sheet name the animals in the detector's boxes (UC-33 V1).
+A run that waits or works keeps here its job sheet, its media and the boxes that the detector found
+so far, with what each classifier named them. Once every medium of a sequence is read, the run
+joins the boxes of the sequence into tracks (pacha.models.found_tracks), and its end turns the
+tracks into Proposal records (D-833, D-478). The classifiers of a sheet name the animals in the
+detector's boxes (UC-33 V1).
 """
 
 import dataclasses
@@ -13,22 +15,30 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 
+from pacha.models.found_tracks import FoundTrack, TrackSettings, tracks_of
+from pacha.models.joined_boxes import FoundBox
 from pacha.models.ports import RunnableModel
-from pacha.models.run_bodies import InferenceRunBody, ModelUseBody, ProposalBody, ProposedBox
+from pacha.models.run_bodies import (
+    InferenceRunBody,
+    ModelUseBody,
+    ProposalBody,
+    ProposedMarkBody,
+    ProposedTrack,
+)
 from pacha.models.run_estimates import LineStanding
 from pacha.models.runs import lowest_score_for
 from pacha.models.store import ModelFacts
 from pacha.models.worker_messages import (
     BoxClassifier,
     Detected,
-    DetectedBox,
     Ended,
     JobKind,
     JobSheet,
     LearnedField,
     MediumUnread,
 )
-from pacha.shared_kernel.enumerations import InferenceRunState, ModelUseRole
+from pacha.shared_kernel.boxes import Frame
+from pacha.shared_kernel.enumerations import InferenceRunState, ModelUseRole, TrackKind
 from pacha.shared_kernel.identifiers import (
     BatchId,
     CardId,
@@ -45,6 +55,7 @@ from pacha.shared_kernel.identifiers import (
     SurveyId,
     TaskId,
 )
+from pacha.shared_kernel.model_results import DEFAULT_DETECTION_THRESHOLD
 from pacha.shared_kernel.work import TaskProgress
 
 
@@ -141,23 +152,6 @@ def line_classifiers(facts: Iterable[ModelFacts]) -> tuple[LineClassifier, ...]:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class GuessKey:
-    """What one proposal of a classifier gathers: the boxes that it named one category (D-130).
-
-    Attributes:
-        classifier: The classifier's position among the sheet's classifiers.
-        field: The field that the classifier named.
-        sequence: The sequence of the boxes.
-        category: The category, as the model names it.
-    """
-
-    classifier: int
-    field: ObservationFieldId
-    sequence: SequenceId
-    category: str
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
 class LineMedium:
     """A medium that a run sends to the worker.
 
@@ -165,11 +159,14 @@ class LineMedium:
         id: The medium.
         sequence: The sequence that holds the medium now.
         path: The medium's copy in the local store.
+        place: Its place among the media of the run in the camera's order, which the joining of
+            the boxes follows (D-478).
     """
 
     id: MediaId
     sequence: SequenceId
     path: Path
+    place: int
 
 
 @dataclasses.dataclass(slots=True)
@@ -188,12 +185,14 @@ class LineRun:
         task: The run's task in the list of background work, None until the list shows the run.
         progress: The report on that task, None until this launch showed the run in the list.
         classifiers: The classifiers that the sheet lists, in its order.
-        boxes: The boxes found so far, by sequence and category.
-        guesses: The boxes that each classifier named a category, with its probability.
+        boxes: The boxes of the sequences that still wait for a medium, by the detector's
+            category.
+        tracks: The tracks of the sequences whose every medium is read.
         read: The sequences with a medium that the worker read.
         done: The media finished so far, read or not.
         unread: The media that the worker could not read.
         unfinished: The media of each sequence that the worker still has to finish.
+        frames: The media of each sequence in the camera's order, in the form of a box's frame.
         sequence_count: The sequences that the run reads.
         stopping: Whether a person cancelled the run while it worked.
         closed: Whether the run's end record is already out.
@@ -210,12 +209,8 @@ class LineRun:
     task: TaskId | None = None
     progress: TaskProgress | None = None
     classifiers: tuple[LineClassifier, ...] = ()
-    boxes: dict[tuple[SequenceId, int], list[ProposedBox]] = dataclasses.field(
-        default_factory=lambda: defaultdict(list)
-    )
-    guesses: dict[GuessKey, list[tuple[ProposedBox, float]]] = dataclasses.field(
-        default_factory=lambda: defaultdict(list)
-    )
+    boxes: dict[SequenceId, dict[str, list[FoundBox]]] = dataclasses.field(default_factory=dict)
+    tracks: dict[SequenceId, tuple[FoundTrack, ...]] = dataclasses.field(default_factory=dict)
     read: set[SequenceId] = dataclasses.field(default_factory=set)
     done: int = 0
     unread: int = 0
@@ -223,19 +218,30 @@ class LineRun:
     closed: bool = False
     ended: Ended | None = None
     unfinished: dict[SequenceId, set[Path]] = dataclasses.field(init=False)
+    frames: dict[SequenceId, list[Frame]] = dataclasses.field(init=False)
     sequence_count: int = dataclasses.field(init=False)
 
     def __post_init__(self) -> None:
         """List the media of each sequence, all still to finish."""
         self.unfinished = defaultdict(set)
-        for path, medium in self.media.items():
+        self.frames = defaultdict(list)
+        for path, medium in sorted(self.media.items(), key=lambda item: item[1].place):
             self.unfinished[medium.sequence].add(path)
+            # The worker opens photos alone, so no frame has an instant yet.
+            self.frames[medium.sequence].append((medium.id, None))
         self.sequence_count = len(self.unfinished)
 
     @property
     def sequences_done(self) -> int:
         """The sequences whose every medium the worker finished (UC-33 main.4)."""
         return self.sequence_count - len(self.unfinished)
+
+    @property
+    def threshold(self) -> float:
+        """The detection threshold at the run's start, or the recompute's own (D-965, D-835)."""
+        chosen = next(use for use in self.body.model_uses if use.model == self.detector.model)
+        given = chosen.detection_threshold
+        return DEFAULT_DETECTION_THRESHOLD if given is None else given
 
     def standing(self, *, works: bool) -> LineStanding:
         """Tell where the run stands in the line, for its estimated end.
@@ -257,10 +263,11 @@ class LineRun:
         )
 
     def take_in(self, result: Detected | MediumUnread) -> None:
-        """Count one finished medium, and keep its boxes and the classifiers' guesses on them.
+        """Count one finished medium, and keep its boxes until its sequence is whole.
 
-        Each classifier ranks every category of a box, and the most probable one is its guess
-        for that box, since PACHA applies no threshold (D-130).
+        Each box keeps every category that a classifier ranked, and a species model ranks more
+        than two thousand. The boxes of a sequence therefore become tracks, with one name each, as
+        soon as its last medium is read, so a run over a whole card stays small in memory.
 
         Args:
             result: The worker's result; one that names no medium of the run changes nothing.
@@ -269,22 +276,48 @@ class LineRun:
         if medium is None:
             return
         self.done += 1
+        if isinstance(result, MediumUnread):
+            self.unread += 1
+        else:
+            self._keep_boxes(medium, result)
         waiting = self.unfinished.get(medium.sequence)
         if waiting is not None:
             waiting.discard(result.medium)
             if not waiting:
                 del self.unfinished[medium.sequence]
-        if isinstance(result, MediumUnread):
-            self.unread += 1
-            return
+                self._join(medium.sequence)
+
+    def join_rest(self) -> None:
+        """Join the boxes of each sequence that a job ended without reading whole."""
+        for sequence in tuple(self.boxes):
+            self._join(sequence)
+
+    def _keep_boxes(self, medium: LineMedium, result: Detected) -> None:
         self.read.add(medium.sequence)
+        by_category = self.boxes.setdefault(medium.sequence, {})
         for found in result.boxes:
-            proposed = _proposed(medium, found)
-            self.boxes[medium.sequence, found.category].append(proposed)
-            for ranking in found.rankings:
-                best = ranking.categories[0]
-                key = GuessKey(ranking.classifier, ranking.field, medium.sequence, best.category)
-                self.guesses[key].append((proposed, best.probability))
+            known = found.category < len(self.categories)
+            name = self.categories[found.category] if known else str(found.category)
+            box = found.box
+            by_category.setdefault(name, []).append(
+                FoundBox(
+                    frame=(medium.id, None),
+                    rectangle=(box.bbox_x, box.bbox_y, box.bbox_width, box.bbox_height),
+                    score=found.score,
+                    rankings=found.rankings,
+                )
+            )
+
+    def _join(self, sequence: SequenceId) -> None:
+        found = self.boxes.pop(sequence, None)
+        if not found:
+            return
+        self.tracks[sequence] = tracks_of(
+            sequence,
+            found,
+            self.frames[sequence],
+            TrackSettings(self.detector.model, self.threshold, self.sheet.classifiers),
+        )
 
     def report(self) -> bool:
         """Report the finished media to the list of background work.
@@ -526,44 +559,95 @@ def sheet_of(  # noqa: PLR0913, PLR0917  # One per sheet part.
     return sheet.with_classifiers(list(classifiers))
 
 
-def proposals_of(run: LineRun, now: dt.datetime) -> list[ProposalBody]:
-    """Give one proposal per model, sequence and category found, in a fixed order.
+def proposals_of(
+    run: LineRun, now: dt.datetime, kinds: Mapping[FieldValueId, TrackKind]
+) -> list[ProposalBody]:
+    """Give one proposal per track of the run, model and field, in a fixed order.
 
-    The detector's proposals come first, then those of the classifiers, which name the animals in
-    its boxes (UC-33 V1). Each keeps its model, so the guesses of the current and the comparison
-    model stay apart (UC-02 E6).
+    The detector's proposal of a track comes first, then one of each classifier, which names the
+    track from its crops (UC-33 V1, D-460). Each keeps its model, so the guesses of the current
+    and the comparison model stay apart (UC-02 E6).
 
     Args:
         run: The finished run.
         now: When the run finished, by the trusted clock (D-371).
+        kinds: What each value of the detector's mapping stands for. A category without a value
+            there gives an animal, as a track that a person draws starts as one (D-288).
 
     Returns:
         The bodies of the Proposal records.
     """
+    run.join_rest()
     proposals: list[ProposalBody] = []
-    for (sequence, category), boxes in sorted(
-        run.boxes.items(), key=lambda item: (str(item[0][0]), item[0][1])
-    ):
-        name = run.categories[category] if category < len(run.categories) else str(category)
-        ordered = tuple(sorted(boxes, key=lambda box: (-box.score, str(box.medium))))
-        proposals.append(
-            ProposalBody(
-                # One proposal per run, sequence and category, so its identifier follows from
-                # the three and a repeated end writes the same proposal.
-                id=ObservationId(uuid.uuid5(run.body.id, f"{sequence}/{category}")),
-                sequence=sequence,
-                field=run.detector.job,
-                value=run.detector.mapping.get(name),
-                model_category=name,
-                classification_probability=ordered[0].score,
-                classification_timestamp=now,
-                proposed_by=run.detector.model,
-                inference_run=run.body.id,
-                boxes=ordered,
-                names_sensitive_species=0,
+    for sequence in sorted(run.tracks, key=str):
+        for found in run.tracks[sequence]:
+            value = run.detector.mapping.get(found.category)
+            kind = TrackKind.ANIMAL if value is None else kinds.get(value, TrackKind.ANIMAL)
+            track = ProposedTrack(
+                id=found.id, number=found.number, kind=kind, detector=run.detector.model
             )
-        )
-    return proposals + _classified(run, now)
+            guesses = [
+                (
+                    run.detector.model,
+                    run.detector.job,
+                    value,
+                    found.category,
+                    found.boxes[0].score,
+                ),
+                *(
+                    (
+                        run.classifiers[name.classifier].model,
+                        name.field,
+                        run.classifiers[name.classifier].mapping.get(name.category),
+                        name.category,
+                        name.probability,
+                    )
+                    for name in found.names
+                ),
+            ]
+            proposals += [
+                ProposalBody(
+                    # One proposal per run, model, field and track, so its identifier follows
+                    # from the four and a repeated end writes the same proposal.
+                    id=ObservationId(uuid.uuid5(run.body.id, f"{model}/{field}/{found.id}")),
+                    sequence=sequence,
+                    track=track,
+                    field=field,
+                    value=proposed,
+                    model_category=category,
+                    classification_probability=probability,
+                    classification_timestamp=now,
+                    proposed_by=model,
+                    inference_run=run.body.id,
+                    boxes=found.boxes,
+                    names_sensitive_species=0,
+                )
+                for model, field, proposed, category, probability in guesses
+            ]
+    return proposals
+
+
+def marks_of(proposals: Iterable[ProposalBody], threshold: float) -> list[ProposedMarkBody]:
+    """Give the mark not public of each medium on which a person or a vehicle shows (D-966).
+
+    Args:
+        proposals: The proposals that the run records, so a mark never names one that it left out.
+        threshold: The run's detection threshold. A box under it marks nothing (D-965).
+
+    Returns:
+        One mark for each medium, set by the detector's first proposal that shows one there.
+    """
+    marks: dict[MediaId, ProposedMarkBody] = {}
+    for found in proposals:
+        # A classifier reads animals alone, so a track of another kind has the detector's proposal.
+        if found.track.kind is TrackKind.ANIMAL:
+            continue
+        for box in found.boxes:
+            if box.score >= threshold and box.medium not in marks:
+                marks[box.medium] = ProposedMarkBody(
+                    medium=box.medium, set_by=found.id, inference_run=found.inference_run
+                )
+    return list(marks.values())
 
 
 def unheld(proposals: Sequence[ProposalBody], uses: Sequence[ModelUseBody]) -> list[ProposalBody]:
@@ -603,43 +687,3 @@ def flagged(
         else found
         for found in proposals
     ]
-
-
-def _classified(run: LineRun, now: dt.datetime) -> list[ProposalBody]:
-    """Give one proposal per classifier, field, sequence and category that it named."""
-    proposals: list[ProposalBody] = []
-    for key, guesses in sorted(
-        run.guesses.items(),
-        key=lambda item: (str(item[0].sequence), item[0].classifier, item[0].category),
-    ):
-        classifier = run.classifiers[key.classifier]
-        boxes = tuple(
-            sorted((box for box, _ in guesses), key=lambda box: (-box.score, str(box.medium)))
-        )
-        proposals.append(
-            ProposalBody(
-                # One proposal per run, model, field, sequence and category, so its identifier
-                # follows from the five and a repeated end writes the same proposal.
-                id=ObservationId(
-                    uuid.uuid5(
-                        run.body.id,
-                        f"{classifier.model}/{key.field}/{key.sequence}/{key.category}",
-                    )
-                ),
-                sequence=key.sequence,
-                field=key.field,
-                value=classifier.mapping.get(key.category),
-                model_category=key.category,
-                classification_probability=max(probability for _, probability in guesses),
-                classification_timestamp=now,
-                proposed_by=classifier.model,
-                inference_run=run.body.id,
-                boxes=boxes,
-                names_sensitive_species=0,
-            )
-        )
-    return proposals
-
-
-def _proposed(medium: LineMedium, found: DetectedBox) -> ProposedBox:
-    return ProposedBox(medium=medium.id, box=found.box, score=found.score)

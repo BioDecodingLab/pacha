@@ -270,6 +270,7 @@ def model_lines(parts: LineParts) -> ModelLines:
 
     def lines(worker: WorkerPort, signing: SigningInForce) -> Lines:
         files = LocalModelFiles(models)
+        recorded = media_view(parts.folder)
         runs = ClassificationPorts(
             outbox=parts.outbox,
             clock=signing,
@@ -279,7 +280,8 @@ def model_lines(parts: LineParts) -> ModelLines:
             worker=worker,
             model_files=files,
             media_store=media,
-            left_out=partial(media_that_no_run_reads, media_view(parts.folder)),
+            left_out=partial(media_that_no_run_reads, recorded),
+            camera_order=recorded.camera_order,
             journals=parts.folder / RUN_JOURNALS_FOLDER,
             fields=AnnotationRunFields.in_folder(parts.folder),
         )

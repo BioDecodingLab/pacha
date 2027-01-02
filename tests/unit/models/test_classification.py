@@ -33,10 +33,12 @@ from pacha.shared_kernel.enumerations import (
     StopReason,
     TaskKind,
     TaskState,
+    TrackKind,
 )
 from pacha.shared_kernel.files import database_digest
 from pacha.shared_kernel.identifiers import (
     CardId,
+    FieldValueId,
     InferenceRunId,
     MediaId,
     PersonId,
@@ -205,7 +207,7 @@ def test_media_without_a_copy_are_left_out_and_a_card_without_copies_gets_no_run
         assert [tuple(row) for row in taken] == [(1,)]
 
 
-def test_a_finished_run_writes_one_proposal_per_sequence_and_category(tmp_path: Path) -> None:
+def test_a_finished_run_writes_one_detection_for_each_track(tmp_path: Path) -> None:
     with ModelsWorld.open(tmp_path) as world:
         add_current_detector(world.own)
         imported = world.import_here([2, 1])
@@ -452,11 +454,59 @@ def test_the_later_record_of_a_run_keeps_its_row_whatever_order_they_arrive_in(
         assert finished[0][1] == InferenceRunState.FINISHED.value
 
 
+@pytest.mark.parametrize(("score", "marked"), [(0.2, True), (0.19, False)])
+def test_a_persons_box_at_the_threshold_keeps_its_photo_from_the_public(
+    tmp_path: Path, score: float, *, marked: bool
+) -> None:
+    with ModelsWorld.open(tmp_path) as world:
+        person = FieldValueId(uuid.uuid4())
+        add_current_detector(world.own, threshold=0.2, person=person)
+        world.run_fields.kinds[person] = TrackKind.PERSON
+        imported = world.import_here([2])
+        world.classifications.start_owed()
+        first, second = (_path(world, imported, 0, medium) for medium in (0, 1))
+        _detect(world, first, (0, 0.9))
+        # Two people stand on the second photo, which takes one mark all the same.
+        _detect(world, second, (1, score), (1, score))
+
+        _end(world, JobOutcome.FINISHED)
+
+        people = [found for found in _proposals(world) if found.model_category == "person"]
+        first_person = min(people, key=lambda found: found.track.number)
+        marks = world.made("NotPublicMark")
+        assert [mark.body["medium"] for mark in marks] == (
+            [str(imported.media[imported.sequences[0]][1])] if marked else []
+        )
+        for mark in marks:
+            assert mark.body["set_by"] == str(first_person.id)
+            assert mark.body["inference_run"] == str(first_person.inference_run)
+
+
+def test_a_track_starts_on_the_photo_that_the_camera_took_first(tmp_path: Path) -> None:
+    """The file names of a card may run against the camera's clock, as after a reset counter."""
+    with ModelsWorld.open(tmp_path) as world:
+        add_current_detector(world.own)
+        imported = world.import_here([2])
+        (sequence,) = imported.sequences
+        by_path, last = imported.media[sequence]
+        world.camera.extend((last, by_path))
+        world.classifications.start_owed()
+        for medium in (0, 1):
+            _detect(world, _path(world, imported, 0, medium), (0, 0.9))
+
+        _end(world, JobOutcome.FINISHED)
+
+        (found,) = _proposals(world)
+        # A change of this text would part the answers that people gave from their animals.
+        start = f"models: {DETECTOR} found animal, 1 on {last}"
+        assert found.track.id == uuid.uuid5(sequence, start)
+
+
 @settings(max_examples=25, deadline=None)
 @given(
     scores=st.lists(st.tuples(st.integers(0, 1), st.floats(0.05, 1.0, allow_nan=False)), max_size=6)
 )
-def test_each_category_gets_one_proposal_at_its_best_score(
+def test_each_box_of_a_lone_photo_is_an_animal_of_its_own(
     tmp_path_factory: pytest.TempPathFactory, scores: list[tuple[int, float]]
 ) -> None:
     with ModelsWorld.open(tmp_path_factory.mktemp("world")) as world:
@@ -468,11 +518,10 @@ def test_each_category_gets_one_proposal_at_its_best_score(
         _end(world, JobOutcome.FINISHED)
 
         proposals = _proposals(world)
-        best = {category: max(s for c, s in scores if c == category) for category, _ in scores}
-        assert {
-            ("animal", "person").index(p.model_category): p.classification_probability
+        assert sorted(
+            (("animal", "person").index(p.model_category), p.classification_probability)
             for p in proposals
-        } == best
+        ) == sorted(scores)
 
 
 def _of_run(world: ModelsWorld, run: InferenceRunId) -> list[InferenceRunBody]:

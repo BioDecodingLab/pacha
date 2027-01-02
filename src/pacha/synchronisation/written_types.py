@@ -64,6 +64,10 @@ WRITTEN_AS: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
         "LicenceRecord": ("Organisation",),
         "MappedQuestionRemoval": ("MappedQuestion",),
         "ModelRemoval": ("Model removal",),
+        # An answer sets the mark of a photo, and so does the proposal of a run, which a person who
+        # gives no answer may start (UC-02 V8, UC-33, D-966). The record's body tells the two apart
+        # (``record_acts``).
+        "NotPublicMark": ("InferenceRun", "NotPublicMark"),
         "PeriodWithoutWorkRemoval": ("PeriodWithoutWork",),
         "Proposal": ("InferenceRun",),
         "RemovalRecord": (

@@ -45,6 +45,7 @@ from pacha.annotation.restricted_answers import (
     refuse_restricted_answers,
 )
 from pacha.annotation.sequence_fields import (
+    SequenceFieldBody,
     insert_field_row,
     let_answer_bring_refused_field,
     read_sequence_field,
@@ -75,13 +76,13 @@ TRACK: Final = Track.record_type
 FIELD_OF_A_SEQUENCE: Final = FieldOfASequence.record_type
 BOUNDING_BOX: Final = BoundingBox.record_type
 
-BOX_ROWS: Final = DerivedRows(
-    column="kind", values=frozenset({BoxKind.PLACED.value, BoxKind.FILLED.value})
-)
-"""The box rows that these handlers derive: the placed and filled ones, which a replay rebuilds.
+TRACK_ROWS: Final = DerivedRows(column="origin", values=frozenset({TrackOrigin.DETECTED.value}))
+"""The track rows that a replay rebuilds: the detector's, whose proposals give them.
 
-A track is written once and never changed by a later record, so a replay that hands its record
-again leaves the same row, and its table stays out of the rebuild.
+A drawn track is written once and never changed by a later record, so a replay that hands its
+record again leaves the same row, and the row stays through the rebuild. A track of the detector
+follows the first proposal that names it, and it leaves when that record stops counting
+(pacha.annotation.proposal_records).
 """
 
 _OPEN_STATES: Final = (
@@ -229,8 +230,20 @@ class FieldOfASequenceHandler:
             arrival: The record's arrival key, or None while the record waits.
         """
         body = read_sequence_field(record)
-        if body is None:
-            return
+        if body is not None:
+            self.keep(body, record, arrival)
+
+    def keep(self, body: SequenceFieldBody, record: Record, arrival: ArrivalKey | None) -> None:
+        """Keep the row of a field that a record creates, whatever the type of that record.
+
+        A model's proposal creates the field that it names, as a person's record does
+        (pacha.annotation.proposal_records).
+
+        Args:
+            body: The sequence, the observation field and the track that the field covers.
+            record: The record that creates the field.
+            arrival: The record's arrival key, or None while the record waits.
+        """
         field = str(body.identifier)
         insert_field_row(
             self._connection,

@@ -201,7 +201,14 @@ def _message(shown: Evidence) -> Writers:
 
 def _not_public_mark(shown: Evidence) -> Writers:
     lifts = "lift_not_public_mark"
-    return (lifts,) if shown.holds("lifted_by") else _all_but("NotPublicMark", lifts)
+    if shown.holds("lifted_by"):
+        return (lifts,)
+    # A proposal of a run sets a mark too, and the record then names the run (D-966). Whoever may
+    # write the run may write the mark, such as an ML practitioner, who gives no answer (UC-33).
+    runs = _every("InferenceRun")
+    if shown.holds("inference_run"):
+        return runs
+    return _all_but("NotPublicMark", lifts, *runs)
 
 
 def _threat_category_proposal(shown: Evidence) -> Writers:
