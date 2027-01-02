@@ -58,12 +58,17 @@ export function useLoaded<T>(load: () => Promise<Loaded<T>>, key: string): Loade
  *
  * @param question - Names everything that the read depends on.
  * @param load - Reads the core and gives the state; the latest one runs.
+ * @param revision - A new number asks the same question again, and its last answer stays meanwhile.
  * @returns The state of the read of this question.
  */
-export function useAnswerTo<T>(question: string, load: () => Promise<Loaded<T>>): Loaded<T> {
+export function useAnswerTo<T>(
+  question: string,
+  load: () => Promise<Loaded<T>>,
+  revision = 0,
+): Loaded<T> {
   const last = useLoaded<{ readonly question: string; readonly read: Loaded<T> }>(
     async () => ({ kind: 'ready', value: { question, read: await load() } }),
-    question,
+    `${question} ${String(revision)}`,
   );
   return last.kind === 'ready' && last.value.question === question
     ? last.value.read

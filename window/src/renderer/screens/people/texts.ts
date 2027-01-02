@@ -194,6 +194,31 @@ export const TEXTS = {
   copied: 'Código copiado',
   understood: 'Entendido',
 
+  // «Invitar persona» records the entry, so the question calls an entry an invited person.
+  entryTitle: '¿Ya tenía una invitación?',
+  entrySubtitle: 'Un registro nuevo puede ser de una persona invitada',
+  entryAsk: (name: string) =>
+    `${name} se registró en la unidad de red. Pregúntale si es una de estas personas antes de ` +
+    'confirmar su rol, porque un nombre igual no lo prueba.',
+  entryLegend: 'Según lo que te respondió, es:',
+  entrySameName: 'Mismo nombre completo',
+  entryOtherHint: 'Confirmarás solo este registro, y las invitaciones seguirán igual.',
+  entryEffect:
+    'Los roles y la especialidad de la invitación ya están abajo, y puedes cambiarlos. Al ' +
+    'guardar, este registro recibirá el contacto de la invitación, y la invitación se borrará.',
+  entryUnanswered: 'Responde primero si esta persona ya tenía una invitación.',
+  entryJoined: (name: string) => `${name} ahora tiene un solo registro`,
+  entryHoldsRecords: (name: string) =>
+    `La persona invitada como ${name} ya usó PACHA o ya firmó algo, así que su invitación no ` +
+    'se puede unir a este registro. Elige otra respuesta.',
+  entryHoldsAssignment: (name: string) =>
+    `La persona invitada como ${name} tiene una asignación abierta. Cancélala o pásala a otra ` +
+    'persona, y guarda otra vez.',
+  // The name went with the anonymising, so the words leave it out (D-770).
+  entryAnonymised:
+    'Alguien anonimizó a la persona invitada que elegiste, así que su invitación ya no se puede ' +
+    'unir a este registro.',
+
   specialty: 'Especialidad',
   ownSpecialty: 'Tu especialidad',
   specialtySubtitle: 'Las clases, órdenes y familias que conoce',

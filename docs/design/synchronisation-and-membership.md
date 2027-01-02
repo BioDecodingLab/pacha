@@ -486,7 +486,7 @@ PACHA leaves a reserve in the store, room and items that only the files of the s
 | Answer or message | `record_answer`, `record_sequence_answers`, `write_message` | Saves; its records wait in the outbox. | [D-594](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | Security or privacy act | `revoke_computer_key`, `disconnect_computer`, `erase_message_text`, `remove_misplaced_copy`, an `update_person` that only removes roles or ends access, a `restrict_observation_field` that blanks the earlier answers, a `change_file_state` that erases files | Saves, and the exchange sends it into the reserve. | [D-891](../decisions.md#phase-2-requirements-september-to-november-2026), [D-970](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | Act without a record, and the exchange | `synchronise`, `mark_notices_read`, `cancel_task`, `free_space`, `keep_partial_answer`, `keep_partial_work` | Runs; the exchange itself holds back the records outside the reserve, as the paragraphs below the table say. | [D-594](../decisions.md#phase-2-requirements-september-to-november-2026), [D-891](../decisions.md#phase-2-requirements-september-to-november-2026) |
-| Any other command | `cancel_batch`, `create_person` | Answers 507 `CloudNeeded` and saves nothing. | [D-594](../decisions.md#phase-2-requirements-september-to-november-2026) |
+| Any other command | `cancel_batch`, `create_person`, an `update_person` that joins a sign-up to an entry | Answers 507 `CloudNeeded` and saves nothing. | [D-594](../decisions.md#phase-2-requirements-september-to-november-2026) |
 | Query | Every `get_`, `list_` and `count_` operation | Answers, so reading goes on. | [D-594](../decisions.md#phase-2-requirements-september-to-november-2026) |
 
 `_WHILE_STORE_REFUSES`, which `STORE_ACTS` joins with the rows of [a silent store](#while-the-store-is-silent-an-act-that-needs-it-saves-nothing), and `RESERVE_RECORDS` hold the two tables in `store_room.py`. rclone's replies of each storage map to `CloudStoreRefusedError` and `CloudStoreFullError` through `STORE_REPLIES` in `adapters/store_replies.py` ([D-591](../decisions.md#phase-2-requirements-september-to-november-2026)). A `Full` or `Refused` state that a write found lasts until an exchange completes, whatever the room reading says, because a drive with a quota for each user reports free room and still refuses. The enforcement point therefore keeps refusing while the next exchange runs. That exchange sends every file that waits in `outgoing/` unless only the reserve is left, so a write tells when the refusal ends; under `Full` it packs only the records of the reserve ([D-594](../decisions.md#phase-2-requirements-september-to-november-2026)).
@@ -559,7 +559,7 @@ The answers of a review need no such refusal, because [Annotation](annotation.md
 
 | Point | What the code does | Reason |
 |---|---|---|
-| Which acts PACHA takes back | Every operation of the kind `Refuses` in [the table above](#while-the-store-is-silent-an-act-that-needs-it-saves-nothing), except the 16 of `STANDS_ONCE_DONE` and an act of `change_file_state` whose upload broke halfway. An act that may wait for a silent store, such as `import_card`, waits for a full one too. | Each of the 16, which the table below names, changes more than its records within the call, and taking the records back would leave that change behind. The first table of this section gives the reason for an act on files. |
+| Which acts PACHA takes back | Every operation of the kind `Refuses` in [the table above](#while-the-store-is-silent-an-act-that-needs-it-saves-nothing), except the 16 of `STANDS_ONCE_DONE`, an `update_person` that joins a sign-up to an entry and an act of `change_file_state` whose upload broke halfway. An act that may wait for a silent store, such as `import_card`, waits for a full one too. | Each of the 16 and the join, which the table below names, changes more than its records within the call, and taking the records back would leave that change behind. The first table of this section gives the reason for an act on files. |
 | What the outbox marks | `RecordOutbox.act_needing_store` marks the act's records in the transaction that saves them, and `note_upload` marks a file before its first byte goes up. | After a power cut, the next exchange decides the act by the same marks ([D-577](../decisions.md#records-and-trust)). |
 | A power cut during an upload | PACHA exchanges when it opens, while the outbox holds an undecided act. A call that builds on the act waits for the end of that exchange, and it meets the 503 above when the exchange did not reach the store. | Until the clock's first exchange, a minute later, PACHA would refuse her changes although the store answers. Her other calls run meanwhile, because PACHA [asks the storage apart](#the-storage-answers-on-a-thread-apart-before-an-exchange-starts). |
 | A card of an undecided visit | PACHA refuses the import and does not ask the store first. | The use cases name no answer for this case. UC-01 E9 lets nothing build on an undecided act, and a question to a silent web storage could hold the call for minutes. |
@@ -575,13 +575,14 @@ The answers of a review need no such refusal, because [Annotation](annotation.md
 | What three operations leave on this computer | `import_external_model` leaves the weights in the model's local folder, and `create_backup_place` leaves its folder with the kept location. `replace_storage_client` leaves the new client's secret under its own identifier. | No later act fails on any of the three, so PACHA leaves them. |
 | A change that she makes again | `SeenVersions` notes the version of each object that each person last saw, and a change of another version is refused as changed meanwhile. When PACHA takes her act back, the note returns to the version that she saw before the act. | Her second try then goes through, because nobody else changed the object. A change by someone else is another version, so PACHA still refuses hers ([CE-5](../use-cases/common-exceptions.md#ce-5)). |
 
-The following table names the 16 operations whose records wait although their send failed, each with what stands outside its records:
+The following table names the 16 operations, and the one change of `update_person`, whose records wait although their send failed. Each row gives what stands outside the records:
 
 | Operations | What stands once the call ran |
 |---|---|
 | `create_person`, `sign_up` | The store holds the person files. `sign_up` also keeps her key in the secure store. |
 | `make_computer_key`, `register_computer_key` | The secure store holds the new key. |
 | `anonymise_person`, `delete_person` | Her row on this computer lost her full name and contact, which no record gives again ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| `update_person` that joins a sign-up to an entry | The store holds the sign-up's new contact file, and the entry's row on this computer lost her full name and contact ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)). |
 | `pack_bundles` | The store holds the bundle, which counts only with its record. |
 | `remove_misplaced_copy`, `delete_retired_weight_files`, `delete_model` | A file left the store. `delete_model` deletes a weights file only when an earlier deletion of the weights already counts. |
 | `connect_epicollect_project`, `replace_epicollect_client_app`, `disconnect_epicollect_project` | The secure store and the coordinators' folder hold the new client app, or lost the old one. |
@@ -754,6 +755,26 @@ On a network drive, a coordinator confirms each sign-up herself, since a drive p
 | Who sees the sign-ups | The computer of a coordinator in force lists them after its own waiting records, in an organisation on a network drive only. | On Google Drive and OneDrive, the storage account proves who signed up. |
 | What her record changes | The bus hands on the `Person` record alone, as a waiting record without an arrival or a verdict. No other record of the file applies before the countersignature. | UC-10 V6.2 applies the records of a file once its key is trusted. |
 | A sign-up that stands no more | At the end of each exchange, `Exchange` takes back the row of a sign-up whose key a coordinator refused or whose person a second key claims. | The rows must equal those of a computer that never showed her ([D-694](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
+An **entry** is a person whom a coordinator recorded in «Personas» and who has not signed up, so she has neither a display name nor a computer. A network drive has no accounts ([D-812](../decisions.md#phase-2-requirements-september-to-november-2026)), so PACHA cannot tell that a sign-up and an entry are one person. For example, a coordinator records an annotator with her telephone number, and «Personas» lists the annotator twice once she signs up on the drive. The coordinator asks her, and then confirms the sign-up with `update_person`, whose `PersonChanges.recorded_as` names the entry. The following table gives what becomes of the entry ([D-1114](../decisions.md#how-the-coding-runs)):
+
+| Point | What the code does | Reason |
+|---|---|---|
+| The sign-up | She receives the roles and the specialty of the change, and the contact of the entry in her person file of the coordinators' folder. She keeps the full name and the display name that she wrote. | The sign-up holds her key and her record, so the entry gives way. Only the entry has her contact ([D-933](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| The entry | The entry goes as in `delete_person`, with the same four records, and the exchange removes her person files. The records of the whole act leave in one send. | «Personas» then lists the person once on every computer. |
+| No entry named | `recorded_as` stays empty, the act confirms the sign-up alone and every entry stays. No sign-up joins an entry by its name. | Two people may have one name (UC-36 V7), and a name proves nothing (UC-44 E3). |
+| Who counts as a waiting sign-up | She has a display name, no role in force and no computer whose key is stored here, revoked keys included. | PACHA stores a newcomer's key here only once a coordinator confirms her. A former member whose only computer was revoked therefore does not wait ([D-1003](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+| While the store is silent or full | The act saves nothing. Once the store holds her contact file, PACHA never takes the act back. | The entry's contact leaves this computer with the entry, and no record gives it again ([D-770](../decisions.md#phase-2-requirements-september-to-november-2026)). |
+
+The act saves nothing and answers with a refusal in the following cases:
+
+| Case | Refusal |
+|---|---|
+| The entry has a display name or a computer, or she signed a record. | `PersonHoldsRecords` |
+| The entry holds an open assignment. | `PersonHoldsOpenAssignment` |
+| The entry is anonymised. | `AnonymisedStaysInactive` |
+| The person to confirm is no waiting sign-up, the change gives her no role, or the storage has accounts. | `InvalidInputError`, which the local API answers with 422 |
+| This computer has not read the entry's contact yet, or the store does not answer. | 503, as for [every act that needs the store](#while-the-store-is-silent-an-act-that-needs-it-saves-nothing) |
 
 The following parts wait for other tasks:
 
@@ -1159,7 +1180,7 @@ Three commands give an organisation its people: `create_person` and `update_pers
 4. No other act changed the person after the version the coordinator read (UC-36 E8).
 5. The person to set active again is not anonymised (UC-36 E13).
 
-After the five checks, `update_person` ends the grants of the roles to remove that still stand, creates the grants to give, and writes one `Person` record for the specialty and the status. The groups that a granted role carries join her specialties. A role granted to an inactive person makes her active again unless the change names a status.
+After the five checks, `update_person` ends the grants of the roles to remove that still stand, creates the grants to give, and writes one `Person` record for the specialty and the status. The groups that a granted role carries join her specialties. A role granted to an inactive person makes her active again unless the change names a status. A change with `recorded_as` also joins a sign-up to the entry that a coordinator recorded, as the table of [what becomes of the entry](#how-a-new-computer-key-comes-to-be-trusted) says.
 
 `sign_up` takes these steps:
 
@@ -1171,7 +1192,7 @@ After the five checks, `update_person` ends the grants of the roles to remove th
 6. The new key signs a `Person` record and a `ComputerKeyRegistration` record. A coordinator's computer countersigns the registration later ([D-954](../decisions.md#records-and-trust)).
 7. An exchange of the records sends both and receives the organisation's (UC-44 main.4, UC-10 V2).
 
-`create_person` and `sign_up` write the files and the key before the records, so a store or a secure store that refuses leaves no record of a person whose file or key does not exist ([D-370](../decisions.md#records-and-trust)). `sign_up` keeps the key before it writes the file, so a refused key leaves no file in the shared folder. The three commands add no table. `tests/scenario_bindings/synchronisation/uc_36.py` runs 18 flows of UC-36 to their end: main-retrieve, main-list, V1, V5, V7 to V10, V12, E2, E3, E5 to E9, E11 and E13. Each of the other ten names the part it waits for.
+`create_person`, `sign_up` and a join of `update_person` write the files and the key before the records, so a store or a secure store that refuses leaves no record of a person whose file or key does not exist ([D-370](../decisions.md#records-and-trust)). `sign_up` keeps the key before it writes the file, so a refused key leaves no file in the shared folder. The three commands add no table. `tests/scenario_bindings/synchronisation/uc_36.py` runs 18 flows of UC-36 to their end: main-retrieve, main-list, V1, V5, V7 to V10, V12, E2, E3, E5 to E9, E11 and E13. Each of the other ten names the part it waits for.
 
 The following table lists the points that the code decides beyond the design. Each is reopenable by the planner ([D-1114](../decisions.md#how-the-coding-runs)):
 

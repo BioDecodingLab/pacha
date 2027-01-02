@@ -332,6 +332,19 @@ class _ContactMatch:
     unarrived: PersonFileMatch | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _RecordedEntry:
+    """A person whom a coordinator recorded and who never signed up, ready to join a sign-up.
+
+    Attributes:
+        person: The recorded person, whom the join removes.
+        contact: How to reach her, which the sign-up takes over.
+    """
+
+    person: Person
+    contact: str
+
+
 # pylint: disable-next=too-many-public-methods  # The design gives each method.
 class Synchronisation:
     """Runs the 66 operations of the catalog that Synchronisation and membership owns.
@@ -717,11 +730,7 @@ class Synchronisation:
             raise errors.OwnChangeNeedsAnotherCoordinator(str(person))
         if not others:
             raise errors.LastActiveCoordinator(str(person))
-        files = self._find_person_files(person)
-        maker = self._maker_of(coordinator)
-        made = self._find_organisation().remove_member(target, maker=maker, author=coordinator)
-        made.extend(file.destroy().record_of(maker, coordinator) for file in sorted(files))
-        self._send(made)
+        self._send(self._removal_of(target, self._maker_of(coordinator), coordinator))
 
     def disconnect_computer(
         self, person: PersonId, computer: ComputerId, this_computer: ComputerKeyId
@@ -2874,7 +2883,15 @@ class Synchronisation:
                 changes.status->isEmpty(): a person set inactive becomes active again when a role is
                 granted to her.
 
+        When ``changes.recorded_as`` names an entry, a person whom a coordinator recorded before
+        she signed up on a network drive, the act also joins the two (UC-44 E2.4, D-1114):
+
+            The sign-up takes the entry's contact and keeps the names that she wrote herself.
+            The entry no longer exists, as after delete_person.
+
         Effects outside PACHA's files:
+            Writes the entry's contact into the sign-up's person file of the coordinators' folder
+            (D-770, D-1114).
             Shares or withdraws the shared folder, the coordinators' folder and the third folder as
             the roles she holds change, through the storage where it allows it, and removes her from
             the members of a shared drive when she loses the coordinator role or is set inactive
@@ -2889,6 +2906,7 @@ class Synchronisation:
         Records:
             RoleGrant (D-265, D-580).
             Person (D-265, D-580).
+            Those of delete_person for the entry of ``changes.recorded_as`` (D-1114).
 
         Args:
             coordinator: A person with this identifier exists in the organisation (UC-36 pre).
@@ -2897,15 +2915,21 @@ class Synchronisation:
                 list (UC-36 main-update.1, UC-36 V2.1, D-768).
 
         Raises:
-            PersonHoldsOpenAssignment: The person to set inactive holds an assignment that is Issued
-                or Being worked (UC-36 E3).
+            PersonHoldsOpenAssignment: The person to set inactive, or the entry to join, holds an
+                assignment that is Issued or Being worked (UC-36 E3).
             OwnChangeNeedsAnotherCoordinator: The coordinator selected herself to set inactive or
                 strip of the coordinator role while another active coordinator exists (UC-36 E6).
             LastActiveCoordinator: The change would leave the organisation without an active
                 coordinator (UC-36 E9, UC-36 main-update.1).
             PersonChangedMeanwhile: Another coordinator changed the person after the version this
                 coordinator read (UC-36 E8).
-            AnonymisedStaysInactive: The person to set active again is anonymised (UC-36 E13).
+            AnonymisedStaysInactive: The person to set active again, or the entry to join, is
+                anonymised (UC-36 E13).
+            PersonHoldsRecords: The entry to join has a display name, a computer or a record that
+                she signed (UC-36 E2).
+            shared_kernel.errors.InvalidInputError: The changes name an entry, and the person is no
+                sign-up that waits for a coordinator, the changes give her no role, or the
+                organisation's storage has accounts; the local API answers 422.
         """
         collaborators = self._collaborators
         target = self._find_person(person)
@@ -2927,14 +2951,21 @@ class Synchronisation:
             changes.status is PersonStatus.ACTIVE or changes.roles_to_grant
         ):
             raise errors.AnonymisedStaysInactive(str(person))
-        with self._own.transaction() as connection:
-            keys = MembershipRows(connection).keys_of(coordinator)
-        maker = RecordMaker(collaborators.clock, self._signer_of_this_computer(keys).key)
+        entry = self._find_entry_to_join(target, changes)
+        maker = self._maker_of(coordinator)
         before = target.version()
         made = target.apply(changes, maker=maker, author=coordinator)
+        if entry is not None:
+            # The file comes before the records, so a store that does not answer leaves both people
+            # as they were. The entry's own file goes only once her removal arrives (D-370).
+            collaborators.storage.write_contact_file(person, entry.contact)
+            made.extend(self._removal_of(entry.person, maker, coordinator))
         if made:
-            collaborators.outbox.append(*made)
-            collaborators.bus.hand_on_waiting(made)
+            self._send(made)
+        if entry is not None:
+            # No record carries the contact (D-770), so the handlers cannot write it.
+            with self._own.transaction() as connection:
+                MembershipRows(connection).put_person_names(person, target.full_name, entry.contact)
         self._note_change(coordinator, person, before, made)
 
     def write_confidentiality_commitment(self, coordinator: PersonId, text: str) -> None:
@@ -3283,10 +3314,91 @@ class Synchronisation:
         with self._own.transaction() as connection:
             return MembershipRows(connection).active_coordinators(self._collaborators.clock.now())
 
+    def _removal_of(self, person: Person, maker: RecordMaker, author: PersonId) -> list[Record]:
+        """Make the records that remove a person and erase her names and contact.
+
+        The records are her removal, the act that blanks her display name and one erasure for each
+        of her person files. ``delete_person`` removes a person with them, and ``update_person``
+        removes an entry that it joins to a sign-up. Each caller checks first that nothing points
+        at the person.
+
+        Args:
+            person: The person to remove.
+            maker: Makes the records with the key of this computer.
+            author: The coordinator, who signs every record.
+        """
+        made = self._find_organisation().remove_member(person, maker=maker, author=author)
+        files = sorted(self._find_person_files(person.id))
+        made.extend(file.destroy().record_of(maker, author) for file in files)
+        return made
+
+    def _find_entry_to_join(self, sign_up: Person, changes: PersonChanges) -> _RecordedEntry | None:
+        """Find the entry that a coordinator joins to a sign-up, or refuse the join (D-1114).
+
+        A network drive has no accounts, so only the coordinator can say that the two are one
+        person. On a web storage her account joined them when she signed up (UC-44 E2.4).
+
+        Args:
+            sign_up: The person whom the act changes.
+            changes: The coordinator's change, which names the entry that she chose.
+
+        Returns:
+            The entry, or None when the change names none and so joins nobody.
+
+        Raises:
+            InvalidInputError: The storage has accounts, the person is no waiting sign-up, or the
+                change gives her no role.
+            PersonHoldsRecords: The entry already signed up, connected a computer or signed a
+                record, so she is a person of her own (UC-36 E2).
+            AnonymisedStaysInactive: The entry is anonymised, and whoever returns after that is a
+                new person (UC-36 E13).
+            PersonHoldsOpenAssignment: The entry holds an open assignment, which the removal would
+                leave without its holder (UC-36 E3).
+            CloudStoreError: This computer has not read the entry's contact in the store yet.
+        """
+        recorded_as = changes.recorded_as
+        if recorded_as is None:
+            return None
+        entry = self._find_person(recorded_as)
+        with self._own.transaction() as connection:
+            rows = MembershipRows(connection)
+            founding = rows.founding_record()
+            sign_up_keys = rows.every_key_of(sign_up.id)
+            entry_keys = rows.every_key_of(recorded_as)
+        parameter = "changes"
+        if founding is None or founding.has_join_code:
+            message = "only an organisation on a network drive joins a sign-up to an entry by hand"
+            raise InvalidInputError(parameter, message)
+        # Her key counts here only once a coordinator confirmed her, so a person with a role or a
+        # key, even a revoked one, is no sign-up that waits (UC-44 E2.4, D-1003).
+        now = self._collaborators.clock.now()
+        if sign_up.display_name is None or sign_up_keys or sign_up.roles_in_force(now):
+            message = f"the person {sign_up.id} is no sign-up that waits for a coordinator"
+            raise InvalidInputError(parameter, message)
+        if not changes.roles_to_grant:
+            # A role confirms her. Without one the entry would go while a coordinator could still
+            # refuse her key, and the contact would be lost with her (D-1003).
+            message = f"a join confirms the sign-up {sign_up.id}, so it gives her a role"
+            raise InvalidInputError(parameter, message)
+        signed = self._find_records_signed_by(recorded_as)
+        if entry.display_name is not None or entry_keys or signed:
+            raise errors.PersonHoldsRecords(str(recorded_as))
+        if entry.get_anonymised():
+            raise errors.AnonymisedStaysInactive(str(recorded_as))
+        if self._collaborators.assignments.open_of(recorded_as):
+            raise errors.PersonHoldsOpenAssignment(str(recorded_as))
+        if entry.contact is None:
+            # Another coordinator typed the contact, and the removal would erase the only file that
+            # holds it. The next exchange that reaches the store reads that file (D-770).
+            message = f"this computer has not read the contact of the entry {recorded_as} yet"
+            raise CloudStoreError(message)
+        return _RecordedEntry(entry, entry.contact)
+
     def _find_person_files(self, person: PersonId) -> set[PersonFile]:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: anonymise_person 4 and delete_person 5.
+        Steps that call it: anonymise_person 4, delete_person 5 and the join of update_person,
+        which removes the entry (D-1114).
 
         Every person has a file in the shared folder for her names, and a file in the
         coordinators' folder for her contact when someone gave it (D-770). The module's file keeps
@@ -3298,7 +3410,8 @@ class Synchronisation:
     def _find_records_signed_by(self, person: PersonId) -> list[Record]:
         """Basic query: returns stored data and changes nothing.
 
-        Steps that call it: delete_person 3.
+        Steps that call it: delete_person 3 and the join of update_person, which removes the entry
+        (D-1114).
 
         The rows of the record table, which the exchange writes as each record arrives, are the
         records that this computer knows of hers (S9).

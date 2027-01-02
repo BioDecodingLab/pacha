@@ -67,6 +67,7 @@ def _always(arguments: Mapping[str, object]) -> bool:
 def _only_removes_or_ends_access(arguments: Mapping[str, object]) -> bool:
     # update_person also grants roles and changes a specialty, which need the cloud. Only the
     # removal of roles and the end of a person's access are security acts (UC-36 E12.1, D-891).
+    # Joining a sign-up to her entry writes a file into the cloud, so it needs the cloud too.
     changes = arguments.get("changes")
     if not isinstance(changes, PersonChanges):
         return False
@@ -74,6 +75,7 @@ def _only_removes_or_ends_access(arguments: Mapping[str, object]) -> bool:
         not changes.roles_to_grant
         and changes.specialty is None
         and changes.status in {None, PersonStatus.INACTIVE}
+        and changes.recorded_as is None
     )
 
 

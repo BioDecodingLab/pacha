@@ -4,7 +4,7 @@
  */
 
 import type { components } from '../../../shared/api/schema.ts';
-import { PARTS, TEXTS } from './texts.ts';
+import { PARTS, ROLE_NAMES, TEXTS } from './texts.ts';
 
 type Schemas = components['schemas'];
 
@@ -72,6 +72,21 @@ export function fullNameText(one: Named): string {
 }
 
 /**
+ * Sums a person up in the line under her name, on her page and among the entries.
+ *
+ * @param one - The person as the core gives her.
+ * @returns Her roles, or that she awaits one, then her status, then her contact when the core
+ *     gives it.
+ */
+export function rolesStatusAndContact(one: PersonDetail): string {
+  return [
+    one.roles.map((held) => ROLE_NAMES[held.role]).join(', ') || TEXTS.awaitsRole,
+    TEXTS.statusWord[one.status],
+    ...(one.contact === null ? [] : [one.contact]),
+  ].join(' · ');
+}
+
+/**
  * Words a computer, for which the core keeps no name: this one, or the moment of its last
  * synchronisation, which tells two computers apart (WCAG 2.2, 2.4.6).
  *
@@ -119,6 +134,60 @@ export function narrow(
       (filter.roles.length === 0 || one.roles.some((role) => filter.roles.includes(role))) &&
       (filter.statuses.length === 0 || filter.statuses.includes(one.status)),
   );
+}
+
+/**
+ * Tells whether the person signed up on a network drive and still waits for a coordinator.
+ *
+ * She wrote her display name when she signed up. Her computer's key counts here only once a
+ * coordinator confirms her with a role, so a waiting sign-up has neither a role nor a computer
+ * (UC-44 E2, D-1003).
+ *
+ * @param one - The person as the core gives her.
+ * @returns True for a sign-up that no coordinator has confirmed.
+ */
+export function awaitsConfirmation(one: PersonDetail): boolean {
+  return one.display_name !== null && one.roles.length === 0 && one.devices.length === 0;
+}
+
+/**
+ * Tells whether the person is an entry: recorded by a coordinator, and never signed up.
+ *
+ * Only the person herself writes her display name and connects a computer, when she signs up.
+ *
+ * @param one - The person as the core gives her.
+ * @returns True for an entry. An anonymised person lacks both too, and she is none.
+ */
+export function isEntry(one: PersonDetail): boolean {
+  return one.display_name === null && one.devices.length === 0 && !isAnonymised(one);
+}
+
+/**
+ * Tells whether an entry has the full name that a sign-up wrote.
+ *
+ * @param entry - The entry.
+ * @param fullName - The sign-up's full name, empty until an exchange reads her person file.
+ * @returns True for the same name, whatever its capitals and accents; never for an empty one.
+ */
+export function hasSameName(entry: PersonDetail, fullName: string): boolean {
+  return fullName !== '' && fold(entry.full_name) === fold(fullName);
+}
+
+/**
+ * Puts the entries that PACHA proposes before the others (UC-36 V11).
+ *
+ * @param entries - The entries, in the core's order.
+ * @param fullName - The full name that the sign-up wrote.
+ * @returns The entries of that name first, each group in the core's order.
+ */
+export function sameNameFirst(
+  entries: readonly PersonDetail[],
+  fullName: string,
+): readonly PersonDetail[] {
+  return [
+    ...entries.filter((one) => hasSameName(one, fullName)),
+    ...entries.filter((one) => !hasSameName(one, fullName)),
+  ];
 }
 
 // Lower case and no accents, so «sofia» finds «Sofía».
@@ -242,6 +311,22 @@ export interface RoleForm {
   readonly endsOn: string;
   readonly escalationDays: string;
   readonly batchDays: string;
+}
+
+/**
+ * Gives the switches and fields as they start for one person, or as an entry fills them in.
+ *
+ * @param detail - The person whose roles the form takes.
+ * @returns Her roles, with the end date and the limits of a specialist.
+ */
+export function formOf(detail: PersonDetail): RoleForm {
+  const specialist = detail.roles.find((one) => one.role === 'specialist');
+  return {
+    roles: detail.roles.map((one) => one.role),
+    endsOn: specialist?.ends_on ?? '',
+    escalationDays: String(specialist?.escalation_days ?? ''),
+    batchDays: String(specialist?.review_batch_days ?? ''),
+  };
 }
 
 /**

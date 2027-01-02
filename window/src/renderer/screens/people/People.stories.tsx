@@ -30,6 +30,7 @@ import {
   peopleApi,
   refused,
   withAnonymised,
+  withSignUp,
   withSpecialty,
 } from './fixtures.ts';
 import { People } from './People.tsx';
@@ -372,6 +373,56 @@ export const ExpertPage: Story = {
     await pressing('Irene Vallejo')(context);
     await within(context.canvasElement.ownerDocument.body).findByRole('button', {
       name: 'Carnivora',
+    });
+  },
+};
+
+const signUpPage = pressing('Lidia Cárdenas');
+
+/** A sign-up that waits on a network drive: the page asks which entry she is (UC-44 E2, E3). */
+export const WaitingSignUp: Story = {
+  args: { api: withSignUp(peopleApi()) },
+  play: async (context) => {
+    await signUpPage(context);
+    await within(context.canvasElement.ownerDocument.body).findByRole('radio', {
+      name: /Lidia Cardenas/u,
+    });
+  },
+};
+
+/** The same page once the coordinator chose the entry, whose roles fill the form in. */
+export const WaitingSignUpJoined: Story = {
+  args: { api: withSignUp(peopleApi()) },
+  play: async (context) => {
+    await signUpPage(context);
+    const page = within(context.canvasElement.ownerDocument.body);
+    const entry = await page.findByRole('radio', { name: /Lidia Cardenas/u });
+    await userEvent.click(entry);
+    await expect(entry).toBeChecked();
+  },
+};
+
+/** The same page saved before the coordinator answers, which changes nothing (UC-44 E3). */
+export const WaitingSignUpUnanswered: Story = {
+  args: { api: withSignUp(peopleApi()) },
+  play: async (context) => {
+    await signUpPage(context);
+    const page = within(context.canvasElement.ownerDocument.body);
+    await page.findByRole('radio', { name: /Lidia Cardenas/u });
+    await userEvent.click(await page.findByRole('button', { name: 'Guardar cambios' }));
+    await page.findByText(/Responde primero/u);
+  },
+};
+
+/** The entries that could not be read, with the retry; nothing saves meanwhile. */
+export const WaitingSignUpUnread: Story = {
+  args: {
+    api: withSignUp(peopleApi()).answer('/synchronisation/get_join_code', refused(500, 'Unread')),
+  },
+  play: async (context) => {
+    await signUpPage(context);
+    await within(context.canvasElement.ownerDocument.body).findByRole('button', {
+      name: 'Reintentar',
     });
   },
 };

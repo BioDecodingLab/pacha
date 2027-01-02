@@ -52,6 +52,7 @@ from pacha.synchronisation.store_silence import ActWhileStoreSilent, is_silence
 from tests.support.clock import FakeClock
 from tests.support.exchange_world import PERSON
 from tests.support.people import grant_of, no_changes
+from tests.support.waiting_sign_ups import NADIA
 
 POLICY = RoomPolicy()
 LIMIT = 500_000
@@ -103,6 +104,7 @@ def test_a_change_of_a_person_goes_into_the_reserve_only_when_it_removes_roles_o
     ending = _changes(status=PersonStatus.INACTIVE)
     grant = _changes(roles_to_grant=(grant_of(Role.ANNOTATOR),))
     reactivation = _changes(status=PersonStatus.ACTIVE)
+    join = _changes(recorded_as=NADIA)
 
     assert act_while_store_refuses("update_person", removal) is ActWhileStoreRefuses.RESERVE
     assert act_while_store_refuses("update_person", ending) is ActWhileStoreRefuses.RESERVE
@@ -111,6 +113,7 @@ def test_a_change_of_a_person_goes_into_the_reserve_only_when_it_removes_roles_o
         act_while_store_refuses("update_person", reactivation)
         is ActWhileStoreRefuses.NEEDS_THE_CLOUD
     )
+    assert act_while_store_refuses("update_person", join) is ActWhileStoreRefuses.NEEDS_THE_CLOUD
 
 
 @pytest.mark.parametrize(

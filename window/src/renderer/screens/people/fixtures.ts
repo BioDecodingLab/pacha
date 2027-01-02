@@ -279,6 +279,7 @@ export function peopleApi(signedIn: Schemas['SignedInPerson'] = NORA): PeopleApi
     .answer('/synchronisation/get_person_by_full_name', done(null))
     .answer('/synchronisation/create_person', done(undefined))
     .answer('/synchronisation/get_storage_client', done(CLOUD_CLIENT))
+    .answer('/synchronisation/get_join_code', done(JOIN_CODE))
     .answer('/annotation/list_taxonomic_groups', done(GROUPS))
     .answer(
       '/synchronisation/get_person_invitation',
@@ -351,6 +352,65 @@ export function withSpecialty(
     api.details.set(person, { ...detail, specialty: [...specialty] });
   }
   return api;
+}
+
+/** A person who signed up on a network drive, and whom no coordinator has confirmed (V11). */
+export const SIGN_UP = id('8');
+
+/** The entry that a coordinator recorded for her, with the same full name and no accent. */
+export const ENTRY = id('9');
+
+/** The entry of somebody else, whom a coordinator recorded before her. */
+export const OTHER_ENTRY = id('0');
+
+const signUp: Schemas['PersonDetail'] = {
+  ...detail(SIGN_UP, 'Lidia Cárdenas', [], 'Active', []),
+  display_name: 'Lidia C.',
+  contact: null,
+};
+
+const entry: Schemas['PersonDetail'] = {
+  ...detail(ENTRY, 'Lidia Cardenas', ['annotator', 'specialist'], 'Active', []),
+  display_name: null,
+  specialty: [MAMMALIA.group],
+};
+
+const otherEntry: Schemas['PersonDetail'] = {
+  ...detail(OTHER_ENTRY, 'Jaime Solís', ['expert'], 'Active', []),
+  display_name: null,
+};
+
+/**
+ * Puts a fake's organisation on a network drive, where a sign-up waits beside two entries.
+ *
+ * @param api - The fake that answers.
+ * @returns The same fake.
+ */
+export function withSignUp(api: PeopleApi): PeopleApi {
+  const specialist = { ends_on: '2027-03-31', escalation_days: 5, review_batch_days: 10 };
+  const roles = entry.roles.map((one) =>
+    one.role === 'specialist' ? { ...one, ...specialist } : one,
+  );
+  const added = [signUp, otherEntry, { ...entry, roles }];
+  for (const one of added) {
+    api.details.set(one.person, one);
+  }
+  const [first, ...entries] = added.map((one) => ({
+    person: one.person,
+    full_name: one.full_name,
+    roles: one.roles.map((held) => held.role),
+    status: one.status,
+    open_load: 0,
+  }));
+  return api.answer('/synchronisation/get_join_code', done('')).answer(
+    '/synchronisation/get_people_listing',
+    done({
+      // The sign-up comes first, so the first page of the table shows her.
+      people: [...(first === undefined ? [] : [first]), ...PEOPLE, ...entries],
+      coordinators_folder_holders: 1,
+      only_active_coordinator: true,
+    }),
+  );
 }
 
 /**
