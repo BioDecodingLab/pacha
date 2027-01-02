@@ -15,15 +15,16 @@ Its roots are the spec itself with its folder of screenshot baselines, plus the 
 - A spec that drives Electron reads the built window: the three entries of electron-vite, its
   settings with the plugins that they import, and the page's public folder.
 
-From each root, the graph follows the relative imports of scripts, style sheets and pages. A
-text file with an English twin also leads to the twin, as LANGUAGE_FILE explains. The graph
-follows the route table's import of a screen only into a screen that the spec opens, as the
-comment of ROUTE_TABLE explains. A changed file decides as follows:
+From each root, the graph follows the relative imports of scripts, style sheets and pages, except
+an import of types alone, as _TYPE_ONLY explains. A text file with an English twin also leads to
+the twin, as LANGUAGE_FILE explains. The graph follows the route table's import of a screen only
+into a screen that the spec opens, as the comment of ROUTE_TABLE explains. A changed file decides
+as follows:
 
 1. A file outside window/ reaches no journey.
 2. A file that a spec's graph reaches, or a screenshot baseline of the spec, runs that spec.
-3. Any other file on the disk under src/, e2e/ or .storybook/, such as a unit test, reaches no
-   journey.
+3. Any other file on the disk under src/, e2e/ or .storybook/, such as a unit test or a file that
+   holds only types, reaches no journey.
 4. Any other file of window/ runs every journey, since the build, Storybook or Playwright may
    read it, unless it is Markdown, a unit test or one of _READ_BY_OTHER_STEPS. A deleted file
    under src/, e2e/ or .storybook/ falls here, since no graph can read which spec read it.
@@ -127,6 +128,19 @@ _ELECTRON_LAUNCH: Final = re.compile(r"\b_electron\b")
 _ROW_SCREEN: Final = re.compile(r"\bScreen:\s*([A-Za-z_$][\w$]*)")
 # An import of named values, such as «import { CamerasScreen } from './Cameras.tsx';».
 _NAMED_IMPORT: Final = re.compile(r"""\bimport\s*\{(?P<names>[^}]*)\}\s*from\s*['"]""")
+
+# A statement that imports or re-exports only types, such as «import type { Camera } from
+# './schema.ts'» or «export type * from './schema.ts'». The build drops such a statement, so no
+# journey runs anything of the module that it names. «import { type Camera } from './schema.ts'» is
+# no match: window/tsconfig.base.json sets verbatimModuleSyntax, so the compiler keeps that import.
+# Storybook still reads the types, for the table of properties that it shows beside a component; no
+# journey opens that table, and the check «storybook» builds the catalogue in every run. On 1
+# January 2027, a change of types alone took 47 of the 48 spec files, 36 of them for the types
+# only, and the arbiter ruled that day that types lead to no journey (D-1114).
+_TYPE_ONLY: Final = re.compile(
+    r"""\b(?:import|export)\s+type\s+(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?|[\w$]+)\s*from\s*"""
+    r"""(['"])[^'"\n]*\1"""
+)
 
 _SCRIPT_SUFFIXES: Final = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 # Static and dynamic imports and re-exports, such as «from './Button.tsx'», «import
@@ -298,8 +312,9 @@ class ImportGraph:
             path: A file of the window; one that does not exist or is no text imports nothing.
 
         Returns:
-            The files of the window that its relative imports name and that exist, and for a text
-            file with a twin the two files that the plugin adds.
+            The files of the window that its relative imports name and that exist, without those
+            that it imports for types alone, and for a text file with a twin the two files that
+            the plugin adds.
         """
         if path not in self._imports:
             text = _text(self._window / path)
@@ -315,8 +330,11 @@ class ImportGraph:
     def _references(
         self, path: WindowPath, text: str
     ) -> Iterable[tuple[re.Match[str], WindowPath]]:
-        """Give each import of a file's text that names an existing file of the window."""
+        """Give each import of a file's text that the build keeps and that names a window file."""
         folder = posixpath.dirname(path)
+        # Spaces of the same length keep the place of every other import, which
+        # screens_of_route_table compares with places in the whole text.
+        text = _TYPE_ONLY.sub(lambda found: " " * len(found[0]), text)
         for pattern in _import_patterns(path):
             for found in pattern.finditer(text):
                 target = self._resolve(folder, found["target"])

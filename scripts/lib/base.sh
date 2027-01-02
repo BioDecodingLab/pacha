@@ -14,9 +14,9 @@
 #
 # run_base and branch_point print their failure on standard output and return 1, so that a check
 # can copy the reason into its own log. head_is_on_main prints nothing, and changed_files leaves
-# git's message on standard error and returns git's own status. inputs_unchanged tells a check of
-# the dependencies whether a branch may skip it, and differs_on_disk tells an own run whether it
-# changed anything.
+# git's message on standard error and returns git's own status. inputs_unchanged tells a check that
+# may skip whether the branch changes none of the files that decide the check's verdict, and
+# differs_on_disk tells an own run whether it changed anything.
 
 # Succeed when origin/main holds HEAD, as in the program's check of main. Without origin/main,
 # HEAD counts as a branch, and run_base then fails.
@@ -62,14 +62,16 @@ changed_files() {
 }
 
 # Succeed when HEAD is on a branch and every given path on disk, committed or not, equals the
-# path at the branch's base, so a check that reads only those paths would give main's verdict.
-# A deleted or added path counts as a change. Fail on main, where every check runs in full, and
-# whenever the base or the comparison fails, so a doubt never skips a check (D-1119). Either way
-# the function prints its reason.
+# path at the branch's base, so a check that reads only those paths would give main's verdict. A
+# path may name a folder, which stands for every file under it. A deleted or added file counts as
+# a change, and so does a file that git neither tracks nor ignores, such as a new test before its
+# first commit, because the check would read it and git diff leaves it out (D-1114). Fail on main,
+# where every check runs in full, and whenever the base or the comparison fails, so a doubt never
+# skips a check (D-1119). Either way the function prints its reason.
 inputs_unchanged() {
-  local base status=0
+  local base untracked status=0
   if head_is_on_main; then
-    echo "main runs this check in full"
+    echo "origin/main holds HEAD, so this check runs in full"
     return 1
   fi
   if ! base=$(run_base); then
@@ -78,15 +80,19 @@ inputs_unchanged() {
   fi
   # git diff --quiet exits with 1 on a difference and with 128 on an error.
   git diff --quiet --no-renames --no-ext-diff "$base" -- "$@" || status=$?
-  case $status in
-    0)
-      echo "the branch changes none of its inputs since $base: $*"
-      return 0
-      ;;
-    1) echo "the branch changes one of its inputs since $base, so this check runs: $*" ;;
-    *) echo "git could not compare the inputs with $base, so this check runs in full" ;;
-  esac
-  return 1
+  if [ "$status" -eq 1 ]; then
+    echo "the branch changes one of its inputs since $base, so this check runs: $*"
+    return 1
+  fi
+  if [ "$status" -ne 0 ] || ! untracked=$(git ls-files --others --exclude-standard -- "$@"); then
+    echo "git could not compare the inputs with $base, so this check runs in full"
+    return 1
+  fi
+  if [ -n "$untracked" ]; then
+    echo "its inputs hold a file that git does not track yet, so this check runs: $untracked"
+    return 1
+  fi
+  echo "the branch changes none of its inputs since $base: $*"
 }
 
 # Succeed when a tracked file on disk differs from the base, committed or not, or when the disk

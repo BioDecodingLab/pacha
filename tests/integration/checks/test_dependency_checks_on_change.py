@@ -21,13 +21,12 @@ from pathlib import Path
 
 import pytest
 
-from tests.support.throwaway_git import isolated_git_environment
+from tests.support.throwaway_git import ThrowawayGit
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 CHECK_SCRIPT = REPOSITORY / "scripts" / "check.sh"
 LIBRARIES = ("base.sh", "licences.sh", "advisories.sh", "window.sh")
 BASH = shutil.which("bash") or "bash"
-GIT = shutil.which("git") or "git"
 PYTHON_CHECKS = ("pip-audit", "pip-licenses")
 WINDOW_CHECKS = ("npm-audit", "npm-licences")
 # commitlint-packages takes its licence checker and the licence list for tools from the window.
@@ -165,8 +164,8 @@ def _definitions(script: str) -> str:
     return "\n".join(parts)
 
 
-class Throwaway:
-    """A throwaway repository whose main holds MAIN_FILES, with its own git settings."""
+class Throwaway(ThrowawayGit):
+    """A throwaway repository whose main holds MAIN_FILES, and the six checks that run on it."""
 
     def __init__(self, folder: Path) -> None:
         """Arrange the repository with one commit on main and origin/main at that commit.
@@ -174,51 +173,7 @@ class Throwaway:
         Args:
             folder: The test's own folder, which holds the repository and git's settings.
         """
-        self.folder = folder
-        self.environment = isolated_git_environment(folder)
-        self.repository = folder / "repository"
-        self.repository.mkdir()
-        self.git("init", "--quiet", "--initial-branch=main")
-        self.commit({name: f"first text of {name}\n" for name in MAIN_FILES}, "chore: start main")
-        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
-
-    def git(self, *arguments: str) -> None:
-        """Run git in the repository; fail the test when git fails."""
-        result = subprocess.run(  # noqa: S603 -- the test runs git on its own throwaway repository.
-            [GIT, *arguments],
-            cwd=self.repository,
-            env=self.environment,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 0, result.stderr
-
-    def commit(self, changes: Mapping[str, str | None], message: str) -> None:
-        """Write each file to its text, or delete it at None, and commit every change on disk.
-
-        Args:
-            changes: The files to change, by path; a missing folder is made.
-            message: The commit's message.
-        """
-        self.change(changes)
-        self.git("add", "--all")
-        self.git("commit", "--quiet", "--allow-empty", "-m", message)
-
-    def change(self, changes: Mapping[str, str | None]) -> None:
-        """Write each file to its text, or delete it at None, without a commit."""
-        for name, text in changes.items():
-            path = self.repository / name
-            if text is None:
-                path.unlink()
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-
-    def branch(self, changes: Mapping[str, str | None]) -> None:
-        """Commit a branch from main that writes each file to its text, or deletes it at None."""
-        self.git("switch", "--quiet", "--create", "task/one")
-        self.commit(changes, "feat: a branch")
+        super().__init__(folder, MAIN_FILES)
 
     def run_checks(self, *, failing: str = "") -> ChecksRun:
         """Run the six checks at once as check.sh starts them, then the summary.

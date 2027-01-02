@@ -78,7 +78,7 @@ The check `pre-commit` of `scripts/check.sh` leaves out each covered hook, so th
 | `pylint` | `pylint` | The same files, by the hook's own script. |
 | `bandit`, `import-linter`, `tsc` | `bandit`, `import-linter`, `window-types` | The same files, by the same command. |
 | `prettier`, `eslint` | `window-prettier`, `window-eslint` | The whole of `window/`, with the same options. |
-| `vitest` | `window-tests` | Every component test, with coverage. The hook runs only those that the changed files reach. |
+| `vitest` | `window-tests` | Every component test, with coverage, while the hook runs only those that the changed files reach. A coder's own run of `scripts/check.sh` and the check of a pull request skip a branch that changes [none of the step's inputs](repository-layout.md#an-own-run-and-a-pull-requests-check-skip-the-windows-tests-that-a-change-cannot-reach), which hold every file of the hook. |
 | `rustfmt`, `cargo-deny` | `rust-format`, `cargo-deny` | Both Cargo projects, the loops and the fuzz crate. The check `cargo-deny` skips a branch only when the branch changes no file that its hook reads. |
 | `clippy`, `clippy-default-features` | `clippy` | The loops with all features and with the default ones, and the fuzz crate, which has no feature. |
 | `vale`, `markdownlint`, `actionlint` | `vale`, `markdownlint`, `actionlint` | Every page and every workflow, by the same rules. |

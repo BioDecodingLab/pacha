@@ -7,8 +7,9 @@
 #
 # The program on the node runs this script on every pull request, and every agent runs it before
 # opening one (D-1119, D-1103). Each check writes its log under build/checks/, and the script exits
-# 1 when any check fails or writes no status. On a branch that changes none of their inputs, the
-# six checks of dependencies write «skipped», which fails nothing. mypy and the Rust checks keep
+# 1 when any check fails or writes no status. On a branch that changes none of their inputs, seven
+# checks write «skipped», which fails nothing: the six checks of dependencies in every run, and
+# window-tests in an own run and in the check of a pull request. mypy and the Rust checks keep
 # lasting caches, which scripts/lib/caches.sh describes. When a signal stops the run, the log names
 # it and the trap of scripts/lib/stop.sh stops the checks. The Rust checks need cargo;
 # scripts/install-rust-tools.sh adds the cargo subcommands they use. The check «pre-commit» leaves
@@ -596,9 +597,10 @@ check_commitlint_packages() {
 # Each hook that a check of this run covers, followed by that check, which reads at least the files
 # that the hook would read, by the same rules. The check «pre-commit» leaves these hooks out, since
 # they would run their tools a second time: in seven checks of the merge queue on 24 December 2026
-# it took 460 to 1,241 s (D-1114). The check «cargo-deny» may skip, yet only on a branch that
-# changes no file that its hook reads. tests/unit/architecture/test_covered_hooks.py holds a row for
-# each pair and fails when the hook or its check changes, so a person then judges the pair again.
+# it took 460 to 1,241 s (D-1114). The checks «cargo-deny» and «window-tests» may skip, yet only on
+# a branch that changes no file that their hooks read. tests/unit/architecture/test_covered_hooks.py
+# holds a row for each pair and fails when the hook or its check changes, so a person then judges
+# the pair again.
 # gitleaks has no pair, because that hook alone reads the text that git has staged.
 COVERED_HOOKS=(
   "ruff-lint ruff-lint"
@@ -716,6 +718,40 @@ check_npm_licences() {
   window_licences
 }
 
+# The files that decide the verdict of window-tests: the folder of the window, the modules of the
+# core whose strings its tests match word for word, and the scripts that hold the step and its
+# queue. A test of the window that reads another file outside window/ needs a line here and writes
+# the path whole, in one quoted text. tests/unit/architecture/test_window_test_inputs.py then fails
+# until the line stands, yet that file can miss a path joined from parts.
+WINDOW_TEST_INPUTS=(
+  window
+  src/pacha/desktop_shell/changes.py
+  src/pacha/shared_kernel/enumerations.py
+  src/pacha/synchronisation/act_check.py
+  src/pacha/synchronisation/arrival_check.py
+  src/pacha/synchronisation/coordinator_days.py
+  src/pacha/synchronisation/file_findings.py
+  scripts/check.sh
+  scripts/lib/window.sh
+  scripts/lib/browsers.sh
+)
+
+# An own run and the check of a pull request skip the window's tests when the branch changes none
+# of their inputs, since the tests could then only repeat main's verdict or fail by chance. On 1
+# January 2027, the own runs of three branches that changed no file of window/ waited 13, 20 and 30
+# minutes for the browsers, and each then ran 8,514 tests for about 10 minutes. The arbiter ruled
+# the skip that day (D-1114). Every other run of the program runs the tests whole, so they still
+# gate each merge. The kind of run is asked first, because skip_when_unchanged would take the
+# merge queue's candidate, a commit that origin/main does not hold yet, for a branch.
+check_window_tests() {
+  if ! run_of_the_program || [ "${PACHA_CHECK_KIND:-}" = pr ]; then
+    if skip_when_unchanged "${WINDOW_TEST_INPUTS[@]}"; then
+      return 0
+    fi
+  fi
+  in_browser_queue window_tests "$OUT"
+}
+
 # Take a slot of the lasting Rust build folder and set RUST_TARGET to it, or to rust/target when no
 # slot serves the run. cargo counts a crate of this repository as built when none of its files is
 # newer than the folder's last build, whichever worktree made that build, and the names of its
@@ -778,7 +814,7 @@ start window-eslint window_lint
 start window-prettier window_format
 start window-generated window_generated
 start window-texts window_texts
-start window-tests in_browser_queue window_tests "$OUT"
+start window-tests check_window_tests
 start storybook window_storybook "$OUT"
 STORYBOOK=$!
 start npm-audit check_npm_audit

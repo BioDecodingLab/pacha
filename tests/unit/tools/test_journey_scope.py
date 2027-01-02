@@ -6,6 +6,7 @@ the files of the build and the runner. It then asks which spec files a change of
 runs. The last tests read the repository's own window, so the rule stays true of its code.
 """
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -149,6 +150,19 @@ def _running(window: Path, *changed: str) -> set[str]:
     }
 
 
+def _holds_only_types(path: Path) -> bool:
+    """Tell whether a file of the window is a script of types alone, which the build drops.
+
+    In Prettier's format a statement starts at the margin with a word, and its other lines start
+    with a space or a bracket, as a comment's lines start with a space or a slash. Each line that
+    a word opens at the margin is therefore a statement.
+    """
+    if path.suffix not in {".ts", ".tsx"}:
+        return False
+    statements = re.findall(r"^\w.*", path.read_text(encoding="utf-8"), re.MULTILINE)
+    return all(re.match(r"(?:(?:export )?(?:type|interface)|import type) ", s) for s in statements)
+
+
 @pytest.mark.parametrize(
     ("changed", "running"),
     [
@@ -195,7 +209,7 @@ def _running(window: Path, *changed: str) -> set[str]:
             {"e2e/cameras.spec.ts"},
             id="deleted-baseline",
         ),
-        pytest.param("src/shared/bridge.ts", {"e2e/smoke.spec.ts"}),
+        pytest.param("src/shared/bridge.ts", set(), id="imported-for-its-types-alone"),
         pytest.param("src/renderer/index.html", {"e2e/smoke.spec.ts"}),
         pytest.param("src/renderer/Founding.tsx", {"e2e/smoke.spec.ts"}, id="dynamic-import"),
         pytest.param("src/renderer/assets/mark.png", {"e2e/smoke.spec.ts"}, id="asset-query"),
@@ -224,6 +238,63 @@ def test_a_change_runs_the_specs_whose_walk_reaches_it(
     window = _window(tmp_path)
 
     assert _running(window, changed) == running
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        pytest.param("import type { Person, Role } from './person.ts';", id="named"),
+        pytest.param("import type {\n  Person,\n  Role,\n} from './person.ts';", id="many-lines"),
+        pytest.param("import type Person from './person.ts';", id="default"),
+        pytest.param("import type * as people from './person.ts';", id="namespace"),
+        pytest.param('export type { Person } from "./person.ts";', id="named-re-export"),
+        pytest.param("export type * from './person.ts';", id="re-export-of-all"),
+    ],
+)
+def test_an_import_of_types_alone_leads_to_no_journey(tmp_path: Path, statement: str) -> None:
+    window = _window(
+        tmp_path,
+        {"src/preload/person.ts": "export {};\n", "src/preload/index.ts": f"{statement}\n"},
+    )
+
+    assert _running(window, "src/preload/person.ts") == set()
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        pytest.param("import { type Person } from './person.ts';", id="type-among-the-names"),
+        pytest.param("export { type Person } from './person.ts';", id="re-export-of-a-name"),
+        pytest.param("import type from './person.ts';", id="a-value-named-type"),
+        pytest.param(
+            "import type { Role } from './role.ts';\nimport { person } from './person.ts';",
+            id="after-an-import-of-types",
+        ),
+    ],
+)
+def test_an_import_that_the_build_keeps_still_leads_to_its_journeys(
+    tmp_path: Path, statement: str
+) -> None:
+    window = _window(
+        tmp_path,
+        {"src/preload/person.ts": "export {};\n", "src/preload/index.ts": f"{statement}\n"},
+    )
+
+    assert _running(window, "src/preload/person.ts") == {"e2e/smoke.spec.ts"}
+
+
+def test_an_import_of_types_moves_no_screen_of_the_route_table(tmp_path: Path) -> None:
+    # The tool tells the table's screens by the place of their imports in the text, so an import of
+    # types above them must leave those places as they are.
+    table = (
+        "import type { ScreenId } from './navigation.ts';\n"
+        + (WINDOW_FILES["src/renderer/shell/routes.tsx"])
+    )
+    window = _window(tmp_path, {"src/renderer/shell/routes.tsx": table})
+
+    running = _running(window, "src/renderer/screens/surveys/Surveys.tsx")
+
+    assert running == {"e2e/surveys.spec.ts", "e2e/smoke.spec.ts"}
 
 
 def test_a_change_of_several_files_runs_every_spec_that_reaches_one(tmp_path: Path) -> None:
@@ -531,12 +602,40 @@ def test_a_change_of_the_window_runs_the_journeys_that_open_it(
     assert among <= running
 
 
-def test_the_story_specs_of_the_window_reach_every_file_of_its_screens() -> None:
+@pytest.mark.parametrize(
+    ("name", "text", "only_types"),
+    [
+        pytest.param(
+            "camera-row.ts",
+            "import type { Camera } from './schema.ts';\n\n/** A row of the list. */\n"
+            "export interface CameraRow {\n  readonly camera: Camera;\n}\n\n"
+            "type Side =\n  | 'left'\n  | 'right';\nexport type { Camera, Side };\n",
+            True,
+            id="types",
+        ),
+        pytest.param(
+            "camera-row.ts",
+            "export type Side = 'left' | 'right';\nexport const SIDES = ['left', 'right'];\n",
+            False,
+            id="a-type-and-a-value",
+        ),
+        pytest.param("cameras.css", ".row {\n  color: red;\n}\n", False, id="a-style-sheet"),
+    ],
+)
+def test_a_script_holds_only_types_when_each_of_its_statements_declares_one(
+    tmp_path: Path, name: str, text: str, *, only_types: bool
+) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+
+    assert _holds_only_types(tmp_path / name) is only_types
+
+
+def test_the_story_specs_of_the_window_reach_every_file_of_its_screens_but_types() -> None:
     screens = REPOSITORY_WINDOW / "src" / "renderer" / "screens"
     files = {
         path.relative_to(REPOSITORY_WINDOW).as_posix()
         for path in screens.rglob("*")
-        if path.is_file() and ".test." not in path.name
+        if path.is_file() and ".test." not in path.name and not _holds_only_types(path)
     }
 
     walks = walks_of_specs(REPOSITORY_WINDOW)

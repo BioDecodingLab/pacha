@@ -28,6 +28,7 @@ from tests.support.check_scripts import (
     commands_of,
     functions_of,
     hook_settings,
+    inputs_of,
     left_out_hooks,
 )
 from tools.run_in_project import NoProjectError, project_of
@@ -260,6 +261,12 @@ tsc -p tsconfig.node.json && tsc -p tsconfig.web.json && tsc -p tsconfig.e2e.jso
             "files": TYPESCRIPT,
         },
         commands=r"""
+check_window_tests
+if ! run_of_the_program || [ "${PACHA_CHECK_KIND:-}" = pr ]; then
+if skip_when_unchanged "${WINDOW_TEST_INPUTS[@]}"; then
+return 0
+fi
+fi
 in_browser_queue window_tests "$OUT"
 local out
 out=$(realpath -m "$1")
@@ -478,11 +485,10 @@ def _commands_of_the_check(check: str) -> list[str]:
 
 
 def _inputs(array: str) -> set[str]:
-    """Give the files that an array of inputs of scripts/check.sh names."""
-    script = CHECK_SCRIPT.read_text(encoding="utf-8")
-    found = re.search(rf"^{array}=\((?P<files>[^()]*)\)$", script, re.MULTILINE)
-    assert found, f"scripts/check.sh holds no array {array}"
-    return set(found["files"].split())
+    """Give the files of an array of inputs, each folder as all the tracked files under it."""
+    paths = inputs_of(array)
+    folders = tuple(f"{path}/" for path in paths if (ROOT / path).is_dir())
+    return set(paths) | {file for file in _tracked_files() if file.startswith(folders)}
 
 
 def _npm_scripts() -> dict[str, str]:
